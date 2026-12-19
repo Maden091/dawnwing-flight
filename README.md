@@ -1,54 +1,34 @@
-[![make.fun · best-flight-game-20261219-1200](https://make.fun/badge/best-flight-game-20261219-1200.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
-[![rank](https://make.fun/badge/best-flight-game-20261219-1200/Maden091/dawnwing-flight/rank.svg)](https://make.fun/bounty/best-flight-game-20261219-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
-[![reward](https://make.fun/badge/best-flight-game-20261219-1200/Maden091/dawnwing-flight/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
+# STORMPOST — Mail Run Through the Squall
 
-# Dawnwing
+Pilot a crimson coastal mail biplane ahead of a roaring Atlantic squall wall, dropping parcels onto glowing lighthouse-village rooftops while threading golden tailwind rings and dodging lightning strikes, spinning windmill sails, and coastal gull flocks.
 
-A 2D side-scrolling canvas flight game set across a sunlit alpine-coastal dawn valley. Pilot a nimble prop courier plane through sequential sky rings, chain combos, weave past squall lightning and crosswind gulls for slow-motion near-miss bonuses, and ride dynamic 20-second weather shifts.
+## Play Immediately
+Open `game/index.html` in any modern desktop browser (or serve the `game/` directory locally via any static file server). The game is 100% offline with zero external dependencies or CDN links, and launches straight into flight on load.
 
-## Play
+## Controls
+- **Steer:** Move mouse / touch pointer, or press **WASD** / **Arrow Keys**
+- **Drop Parcel:** **Space** or **Left Click / Tap**
+- **Tailwind Dash:** **Shift** (consumes Boost meter, surges airspeed, pushes back the storm wall)
+- **Audio Mute:** **M** (or click the speaker button in the top-right instrument panel; procedural Web Audio activates on your first input)
+- **Instant Restart:** **R** (or click the restart button)
 
-Open `game/index.html` over any local static HTTP server (required for ES modules), or run the packager to inspect the bundled output:
-
-```bash
-node main.ts
-```
-
-### Controls
-
-- **Steer**: Move mouse / touch drag, or `Arrow Keys` / `WASD`
-- **Dash / Boost**: `Space`, `Shift`, or Click / Tap
-- **Restart**: `R` or click **Fly Again**
-- **Mute Audio**: `M` or click the sound toggle in the top-right HUD
-
-## Core Mechanics
-
-- **Ring Chains & Combos**: Thread consecutive Sky Rings to build a combo multiplier up to `x8`. Passing through triggers layered ring bursts, rising harmonic chimes, and floating score popups.
-- **Near-Miss Slow-Mo**: Grazing closely past thunderheads, lightning arcs, or crosswind gulls triggers a crisp slow-motion burst, bonus points, and instant dash recharge.
-- **20-Second Dynamic Events**: Every ~20 seconds the valley shifts weather and rhythm:
-  - *Dawn Calm* — crisp opening flight corridor with arching star trails
-  - *Tailwind Gust* — visible air currents, heightened speed, and rapid ring chains
-  - *Starfall Shower* — cascading shooting stars and dense star ribbons
-  - *Golden Gates* — high-value sunlit rings awarding triple points
-  - *Squall Storm* — brooding indigo-slate sky, telegraphed lightning bolts, driving rain, and heightened multiplier
-- **Zero External Assets**: Every gradient, parallax landscape layer, animated prop (spinning windmill, sweeping lighthouse beam, curling chimney smoke, cascading waterfall, drifting hot-air balloons, flapping birds), and sound effect is rendered procedurally offline in HTML5 Canvas and Web Audio.
-
-## Deterministic Preview Modes
-
-Append a query parameter to preview choreographed live frames:
-
-- `?shot=title` — animated title flight
-- `?shot=play` — active Golden Gates combo flight
-- `?shot=storm` — Squall Storm near-miss action
+## Mechanics & Rhythm Phases
+- **Living Storm Wall:** A billowing storm front creeps in from the left. Slowing down or taking hits lets it close in; touching its leading edge scorches your hull. Thread golden mail rings and trigger Tailwind Dash to push the squall back.
+- **Rooftop Mail Drops:** Your under-fuselage wooden crate holds up to 3 parcels (reloading automatically or immediately when threading a golden ring). Drop parcels onto glowing cottage roofs to deploy striped silk parachutes, light up village windows, earn combo points, and stamp `+DELIVERED`.
+- **Near-Miss Slow-Mo:** Grazing a lightning bolt, spinning windmill blade, or gull flock triggers a crisp slow-motion `CLOSE CALL` bonus and scatters sparks or feathers.
+- **Five Rotating Phases (~15s each):**
+  1. **Calm Delivery** — Dawn breeze, target roofs, and guiding wind rings.
+  2. **Gull Crossing** — Swooping coastal gull flocks across the flight lane.
+  3. **Lightning Alley** — Vertical storm-charge telegraphs followed by jagged lightning strikes.
+  4. **Tailwind Sprint** — Chained golden speed rings and high-velocity slipstreams.
+  5. **Storm Surge** — Darkened skies, driving rain, and an aggressive squall front.
+- **Lighthouse Victory & Endless Routes:** Survive to the striped coastal lighthouse to complete Route 1, then fly faster endless routes (`Route 2`, `Route 3`, ...).
 
 ## Packaging & Verification
-
-`main.ts` validates `game/` and `screenshots/` (JPEG magic bytes and size limits), copies them into `MAKEFUN_OUTPUT_DIR` (default `/output`), builds `dossier.json` via `vendor/makefun-game.ts`, and prints a concise manifest summary.
+Run with Node 22+:
 
 ```bash
-MAKEFUN_OUTPUT_DIR=/tmp/flight-verify node main.ts
+MAKEFUN_OUTPUT_DIR=/tmp/stormpost-out node main.ts
 ```
 
-## License
-
-MIT — see [LICENSE](./LICENSE).
+This validates `game/` (offline refs and caps) and `screenshots/` (three `1280x720` JPEGs under `262144` bytes), copies them to `MAKEFUN_OUTPUT_DIR` (or `/output` by default), and generates canonical `dossier.json` via `vendor/makefun-game.ts`.

@@ -1,176 +1,203 @@
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DOSSIER_SCHEMA } from './vendor/makefun-game.ts';
-import type { DossierCaps } from './vendor/makefun-game.ts';
+import {
+  buildDossier,
+  DOSSIER_MAX_BYTES,
+  DOSSIER_SCHEMA,
+  DossierError,
+  htmlFacts,
+  isRelativeRef,
+  readGameTree,
+  resolveGamePath,
+  sourceImports,
+} from './vendor/makefun-game.ts';
+import type { DossierCaps, GameTree } from './vendor/makefun-game.ts';
 
-const REQUIRED_SHOTS = ['1-flight.jpg', '2-title.jpg', '3-storm.jpg'] as const;
+const SHOT_FILES = [
+  '1-delivery-storm.jpg',
+  '2-lightning-alley.jpg',
+  '3-tailwind-sprint.jpg',
+] as const;
 
-const CAPS: DossierCaps = {
+const EXPECTED_WIDTH = 1280;
+const EXPECTED_HEIGHT = 720;
+
+const ENTRY_CAPS: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
   game_max_bytes: 50331648,
 };
 
-function fail(message: string): never {
-  console.error(`ERROR: ${message}`);
+interface ShotReport {
+  filename: string;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+function abort(reason: string): never {
+  console.error(`[STORMPOST] Build failed: ${reason}`);
   process.exit(1);
 }
 
-function isInsideDir(parentDir: string, candidateDir: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(candidateDir));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function isValidJpeg(bytes: Uint8Array): boolean {
-  return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-}
-
-function readJpegDimensions(bytes: Uint8Array): { width: number; height: number } | null {
-  let i = 2;
-  while (i + 9 < bytes.length) {
-    if (bytes[i] !== 0xff) {
-      i += 1;
+function parseJpegSize(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) {
+    return null;
+  }
+  let offset = 2;
+  while (offset + 9 < buf.length) {
+    if (buf[offset] !== 0xff) {
+      offset += 1;
       continue;
     }
-    const marker = bytes[i + 1];
+    const marker = buf[offset + 1];
     if (marker === 0xd9 || marker === 0xda) break;
-    const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
-    if (segLen < 2 || i + 2 + segLen > bytes.length) break;
-    if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7)) {
-      const height = (bytes[i + 5] << 8) | bytes[i + 6];
-      const width = (bytes[i + 7] << 8) | bytes[i + 8];
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      offset += 2;
+      continue;
+    }
+    const segLength = buf.readUInt16BE(offset + 2);
+    if (segLength < 2 || offset + 2 + segLength > buf.length) break;
+
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb);
+    if (isSof) {
+      const height = buf.readUInt16BE(offset + 5);
+      const width = buf.readUInt16BE(offset + 7);
       return { width, height };
     }
-    i += 2 + segLen;
+    offset += 2 + segLength;
   }
   return null;
 }
 
-function walkTreeStats(dir: string): { files: number; bytes: number } {
-  let files = 0;
-  let bytes = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const sub = walkTreeStats(full);
-      files += sub.files;
-      bytes += sub.bytes;
-    } else if (entry.isFile()) {
-      files += 1;
-      bytes += statSync(full).size;
+function verifyOfflineAndImports(gameDir: string, tree: GameTree): void {
+  const knownFiles = new Set(tree.files.map((f) => f.path));
+  const indexHtmlPath = join(gameDir, 'index.html');
+  const html = readFileSync(indexHtmlPath, 'utf8');
+  const facts = htmlFacts(html);
+
+  const htmlRefs: Array<{ kind: string; ref: string }> = [];
+  for (const sc of facts.scripts) {
+    if (sc.src !== null) htmlRefs.push({ kind: '<script src>', ref: sc.src });
+  }
+  for (const lk of facts.links) {
+    htmlRefs.push({ kind: '<link href>', ref: lk.href });
+  }
+  for (const res of facts.resources) {
+    htmlRefs.push({ kind: `<${res.tag} src>`, ref: res.src });
+  }
+
+  for (const item of htmlRefs) {
+    if (!isRelativeRef(item.ref)) {
+      abort(`Non-relative external reference "${item.ref}" in ${item.kind} of game/index.html`);
+    }
+    const resolved = resolveGamePath(item.ref, 'index.html');
+    if (!resolved || !knownFiles.has(resolved)) {
+      abort(`Unresolved reference "${item.ref}" in ${item.kind} of game/index.html`);
     }
   }
-  return { files, bytes };
+
+  for (const file of tree.files) {
+    if (!/\.(?:js|mjs)$/i.test(file.path) || file.cls !== 'source') continue;
+    const code = readFileSync(join(gameDir, file.path), 'utf8');
+    for (const spec of sourceImports(code)) {
+      const target = resolveGamePath(spec, file.path);
+      if (!target || !knownFiles.has(target)) {
+        abort(`Broken or external module import "${spec}" inside game/${file.path}`);
+      }
+    }
+  }
 }
 
-function assertOfflineHtml(indexPath: string): void {
-  const html = readFileSync(indexPath, 'utf8');
-  if (/(?:src|href)\s*=\s*["'](?:https?:)?\/\//i.test(html)) {
-    fail(`game/index.html references an external URL; game must be 100% offline`);
+function verifyScreenshots(shotsDir: string): ShotReport[] {
+  if (!existsSync(shotsDir) || !statSync(shotsDir).isDirectory()) {
+    abort(`Missing screenshots directory at ${shotsDir}`);
   }
+  const limit = ENTRY_CAPS.screenshots?.max_bytes ?? 262144;
+  const reports: ShotReport[] = [];
+
+  for (const filename of SHOT_FILES) {
+    const fullPath = join(shotsDir, filename);
+    if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
+      abort(`Required screenshot missing: ${filename}`);
+    }
+    const raw = readFileSync(fullPath);
+    if (raw.length > limit) {
+      abort(`Screenshot ${filename} is ${raw.length} bytes (limit ${limit})`);
+    }
+    const dims = parseJpegSize(raw);
+    if (!dims) {
+      abort(`Screenshot ${filename} is not a valid JPEG image`);
+    }
+    if (dims.width !== EXPECTED_WIDTH || dims.height !== EXPECTED_HEIGHT) {
+      abort(`Screenshot ${filename} has size ${dims.width}x${dims.height}; expected ${EXPECTED_WIDTH}x${EXPECTED_HEIGHT}`);
+    }
+    reports.push({ filename, width: dims.width, height: dims.height, bytes: raw.length });
+  }
+  return reports;
 }
 
-function run(): void {
-  const entryDir = dirname(fileURLToPath(import.meta.url));
-  const rawOut = process.env.MAKEFUN_OUTPUT_DIR?.trim();
-  const outputDir = resolve(rawOut && rawOut.length > 0 ? rawOut : '/output');
+function main(): void {
+  const rootDir = dirname(fileURLToPath(import.meta.url));
+  const envOut = process.env.MAKEFUN_OUTPUT_DIR?.trim();
+  const outputDir = resolve(envOut && envOut.length > 0 ? envOut : '/output');
 
-  if (isInsideDir(entryDir, outputDir)) {
-    fail(`MAKEFUN_OUTPUT_DIR (${outputDir}) must not be inside the entry folder (${entryDir})`);
+  const relOut = relative(resolve(rootDir), outputDir);
+  if (relOut === '' || (!relOut.startsWith('..') && !isAbsolute(relOut))) {
+    abort(`Output directory (${outputDir}) cannot be inside entry root (${rootDir})`);
   }
 
-  const srcGameDir = join(entryDir, 'game');
-  const srcIndexHtml = join(srcGameDir, 'index.html');
-  if (!existsSync(srcGameDir) || !statSync(srcGameDir).isDirectory()) {
-    fail(`Missing game/ directory at ${srcGameDir}`);
-  }
-  if (!existsSync(srcIndexHtml) || !statSync(srcIndexHtml).isFile()) {
-    fail(`Missing game/index.html at ${srcIndexHtml}`);
-  }
-  assertOfflineHtml(srcIndexHtml);
-
-  const gameStats = walkTreeStats(srcGameDir);
-  if (gameStats.files > (CAPS.game_max_files ?? 993)) {
-    fail(`game/ has ${gameStats.files} files, exceeding cap of ${CAPS.game_max_files}`);
-  }
-  if (gameStats.bytes > (CAPS.game_max_bytes ?? 50331648)) {
-    fail(`game/ is ${gameStats.bytes} bytes, exceeding cap of ${CAPS.game_max_bytes}`);
+  const gameDir = join(rootDir, 'game');
+  const indexHtml = join(gameDir, 'index.html');
+  if (!existsSync(indexHtml)) {
+    abort(`Missing playable entrypoint ${indexHtml}`);
   }
 
-  const srcShotsDir = join(entryDir, 'screenshots');
-  if (!existsSync(srcShotsDir) || !statSync(srcShotsDir).isDirectory()) {
-    fail(`Missing screenshots/ directory at ${srcShotsDir}`);
-  }
+  const tree = readGameTree(gameDir, ENTRY_CAPS);
+  verifyOfflineAndImports(gameDir, tree);
 
-  const maxShotBytes = CAPS.screenshots?.max_bytes ?? 262144;
-  const shotStats: Array<{ name: string; bytes: number; dims: string }> = [];
+  const shotsDir = join(rootDir, 'screenshots');
+  const shotReports = verifyScreenshots(shotsDir);
 
-  for (const name of REQUIRED_SHOTS) {
-    const shotPath = join(srcShotsDir, name);
-    if (!existsSync(shotPath) || !statSync(shotPath).isFile()) {
-      fail(`Missing required screenshot: ${shotPath}`);
-    }
-    const data = readFileSync(shotPath);
-    if (!isValidJpeg(data)) {
-      fail(`Screenshot ${name} is not a valid JPEG (invalid magic bytes)`);
-    }
-    if (data.length > maxShotBytes) {
-      fail(`Screenshot ${name} is ${data.length} bytes, exceeding cap of ${maxShotBytes} bytes`);
-    }
-    const parsedDims = readJpegDimensions(data);
-    if (!parsedDims || parsedDims.width < 640 || parsedDims.height < 360) {
-      fail(`Screenshot ${name} has invalid or unreadable JPEG dimensions`);
-    }
-    shotStats.push({
-      name,
-      bytes: data.length,
-      dims: `${parsedDims.width}x${parsedDims.height}`,
-    });
-  }
-
-  // Prepare output directory and copy game/ + screenshots/
   mkdirSync(outputDir, { recursive: true });
-  const outGameDir = join(outputDir, 'game');
-  const outShotsDir = join(outputDir, 'screenshots');
+  const targetGame = join(outputDir, 'game');
+  const targetShots = join(outputDir, 'screenshots');
+  rmSync(targetGame, { recursive: true, force: true });
+  rmSync(targetShots, { recursive: true, force: true });
 
-  rmSync(outGameDir, { recursive: true, force: true });
-  rmSync(outShotsDir, { recursive: true, force: true });
-
-  cpSync(srcGameDir, outGameDir, { recursive: true });
-  mkdirSync(outShotsDir, { recursive: true });
-  for (const { name } of shotStats) {
-    cpSync(join(srcShotsDir, name), join(outShotsDir, name));
+  cpSync(gameDir, targetGame, { recursive: true });
+  mkdirSync(targetShots, { recursive: true });
+  for (const s of shotReports) {
+    cpSync(join(shotsDir, s.filename), join(targetShots, s.filename));
   }
 
-  // Build dossier using vendored kit
-  const dossierBytes = buildDossier(outputDir, CAPS);
-  const dossierPath = join(outputDir, 'dossier.json');
-  writeFileSync(dossierPath, dossierBytes);
+  const dossierPayload = buildDossier(outputDir, ENTRY_CAPS);
+  if (dossierPayload.length > DOSSIER_MAX_BYTES) {
+    abort(`Generated dossier (${dossierPayload.length} bytes) exceeds ${DOSSIER_MAX_BYTES} bytes`);
+  }
+  const dossierFile = join(outputDir, 'dossier.json');
+  writeFileSync(dossierFile, dossierPayload);
 
-  const summary = [
-    `Dawnwing package built successfully (${DOSSIER_SCHEMA})`,
-    `Output dir: ${outputDir}`,
-    `Game tree: ${gameStats.files} files, ${gameStats.bytes} B (offline verified)`,
-    `Screenshots: ${shotStats.map((s) => `${s.name} [${s.dims}, ${s.bytes} B]`).join(', ')}`,
-    `Dossier: ${dossierPath} (${dossierBytes.length} B)`,
-  ];
-  console.log(summary.join('\n'));
+  const sourceCount = tree.files.filter((f) => f.cls === 'source').length;
+  console.log(`STORMPOST entry packaged (${DOSSIER_SCHEMA})`);
+  console.log(`Output: ${outputDir}`);
+  console.log(`Game: ${tree.files.length} files (${sourceCount} source, ${tree.count} entries), ${tree.totalBytes} bytes (offline & module graph verified)`);
+  for (const s of shotReports) {
+    console.log(`Shot: ${s.filename} (${s.width}x${s.height}, ${s.bytes} bytes)`);
+  }
+  console.log(`Dossier: ${dossierFile} (${dossierPayload.length} bytes)`);
 }
 
 try {
-  run();
+  main();
 } catch (err) {
-  fail(err instanceof Error ? err.message : String(err));
+  if (err instanceof DossierError) {
+    abort(`${err.message}${err.limit ? ` [limit=${err.limit}]` : ''}`);
+  }
+  abort(err instanceof Error ? err.message : String(err));
 }

@@ -1,146 +1,274 @@
-// Offline procedural Web Audio synthesizer for Dawnwing
+// Procedural Web Audio engine for STORMPOST
+// Starts cleanly after the first user gesture, supports mute, zero external audio assets.
 
 export class SoundEngine {
   constructor() {
     this.ctx = null;
+    this.master = null;
+    this.engineOsc = null;
+    this.engineSub = null;
+    this.engineGain = null;
+    this.windGain = null;
+    this.windFilter = null;
+    this.noiseBuffer = null;
     this.muted = false;
     this.unlocked = false;
   }
 
   unlock() {
-    if (this.unlocked) return;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!this.ctx) {
-        this.ctx = new AudioCtx();
-      }
-      if (this.ctx.state === 'suspended') {
+    if (this.unlocked) {
+      if (this.ctx && this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
       }
+      return;
+    }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    try {
+      this.ctx = new AudioCtx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.42;
+      this.master.connect(this.ctx.destination);
+
+      this.noiseBuffer = this._createNoiseBuffer(2.0);
+      this._setupEngineBed();
+      this._setupWindBed();
       this.unlocked = true;
     } catch {
-      // Ignore audio init restrictions in headless/sandboxed environments
+      this.unlocked = false;
     }
   }
 
-  toggleMute() {
-    this.muted = !this.muted;
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.04);
+    }
     return this.muted;
   }
 
-  _ready() {
-    return !this.muted && this.ctx && this.ctx.state === 'running';
+  toggleMute() {
+    return this.setMuted(!this.muted);
   }
 
-  playRing(combo = 1, isGolden = false) {
-    if (!this._ready()) return;
-    const now = this.ctx.currentTime;
-    const baseHz = isGolden ? 587.33 : 440;
-    const semitones = Math.min(combo - 1, 10) * 2;
-    const freq = baseHz * Math.pow(2, semitones / 12);
-
-    this._tone(freq, 'triangle', 0.14, 0.22, now);
-    this._tone(freq * 1.5, 'sine', 0.09, 0.28, now + 0.035);
-    if (isGolden) {
-      this._tone(freq * 2, 'sine', 0.08, 0.34, now + 0.07);
+  _createNoiseBuffer(seconds) {
+    const rate = this.ctx.sampleRate;
+    const len = Math.floor(rate * seconds);
+    const buf = this.ctx.createBuffer(1, len, rate);
+    const data = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i += 1) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.04 * white) / 1.04;
+      data[i] = last * 3.1;
     }
+    return buf;
   }
 
-  playStar() {
-    if (!this._ready()) return;
-    const now = this.ctx.currentTime;
-    this._tone(880, 'sine', 0.08, 0.12, now);
-    this._tone(1318.5, 'sine', 0.06, 0.14, now + 0.04);
-  }
-
-  playDash() {
-    if (!this._ready()) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(420, now + 0.11);
-    osc.frequency.exponentialRampToValueAtTime(120, now + 0.26);
-
+  _setupEngineBed() {
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(620, now);
+    filter.type = 'lowpass';
+    filter.frequency.value = 210;
     filter.Q.value = 1.4;
 
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.11, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    this.engineGain = this.ctx.createGain();
+    this.engineGain.gain.value = 0.06;
 
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.29);
+    this.engineOsc = this.ctx.createOscillator();
+    this.engineOsc.type = 'sawtooth';
+    this.engineOsc.frequency.value = 68;
+
+    this.engineSub = this.ctx.createOscillator();
+    this.engineSub.type = 'triangle';
+    this.engineSub.frequency.value = 34;
+
+    this.engineOsc.connect(filter);
+    this.engineSub.connect(filter);
+    filter.connect(this.engineGain);
+    this.engineGain.connect(this.master);
+
+    this.engineOsc.start();
+    this.engineSub.start();
   }
 
-  playNearMiss() {
-    if (!this._ready()) return;
-    const now = this.ctx.currentTime;
-    this._tone(523.25, 'sine', 0.1, 0.24, now);
-    this._tone(783.99, 'triangle', 0.09, 0.32, now + 0.06);
+  _setupWindBed() {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    this.windFilter = this.ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 520;
+    this.windFilter.Q.value = 0.9;
+
+    this.windGain = this.ctx.createGain();
+    this.windGain.gain.value = 0.04;
+
+    src.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.master);
+    src.start();
   }
 
-  playHit() {
-    if (!this._ready()) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(150, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.28);
+  updateFlightBed(speedRatio, stormIntensity, active) {
+    if (!this.unlocked || !this.ctx || !this.engineOsc) return;
+    const t = this.ctx.currentTime;
+    const clampedSpeed = Math.max(0.4, Math.min(1.8, speedRatio));
+    const baseHz = 62 + clampedSpeed * 38;
+    this.engineOsc.frequency.setTargetAtTime(baseHz, t, 0.08);
+    this.engineSub.frequency.setTargetAtTime(baseHz * 0.5, t, 0.08);
+    this.engineGain.gain.setTargetAtTime(active ? 0.055 + clampedSpeed * 0.02 : 0.015, t, 0.12);
 
-    gain.gain.setValueAtTime(0.16, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.31);
+    this.windFilter.frequency.setTargetAtTime(420 + stormIntensity * 580 + clampedSpeed * 180, t, 0.12);
+    this.windGain.gain.setTargetAtTime(active ? 0.03 + stormIntensity * 0.075 : 0.012, t, 0.15);
   }
 
-  playThunder() {
-    if (!this._ready()) return;
-    const now = this.ctx.currentTime;
+  playDrop() {
+    if (!this.unlocked || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(86, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 0.42);
-    gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.frequency.setValueAtTime(340, t);
+    osc.frequency.exponentialRampToValueAtTime(145, t + 0.14);
+    gain.gain.setValueAtTime(0.18, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.46);
+    gain.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.17);
   }
 
-  playEventShift() {
-    if (!this._ready()) return;
-    const now = this.ctx.currentTime;
-    this._tone(392, 'sine', 0.07, 0.22, now);
-    this._tone(587.33, 'sine', 0.07, 0.26, now + 0.09);
+  playDelivered(combo = 1) {
+    if (!this.unlocked || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const step = Math.min(combo - 1, 6);
+    const root = 523.25 * Math.pow(1.06, step);
+    const notes = [root, root * 1.25, root * 1.5];
+    notes.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const start = t + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.16, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
   }
 
-  _tone(freq, type, volume, duration, startTime) {
+  playRing(combo = 1) {
+    if (!this.unlocked || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const base = 660 * Math.pow(1.055, Math.min(combo, 7));
+    [base, base * 1.5].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const st = t + i * 0.04;
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.15, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.24);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(st);
+      osc.stop(st + 0.26);
+    });
+  }
+
+  playDash() {
+    if (!this.unlocked || this.muted || !this.ctx || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, t);
+    filter.frequency.exponentialRampToValueAtTime(2400, t + 0.18);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.24, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(t);
+    src.stop(t + 0.3);
+  }
+
+  playThunder() {
+    if (!this.unlocked || this.muted || !this.ctx || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, t);
+    filter.frequency.exponentialRampToValueAtTime(95, t + 0.85);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.42, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(t);
+    src.stop(t + 0.95);
+  }
+
+  playNearMiss() {
+    if (!this.unlocked || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, startTime);
-
-    gain.gain.setValueAtTime(0.001, startTime);
-    gain.gain.linearRampToValueAtTime(volume, startTime + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(920, t);
+    osc.frequency.exponentialRampToValueAtTime(480, t + 0.18);
+    gain.gain.setValueAtTime(0.14, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(startTime);
-    osc.stop(startTime + duration + 0.02);
+    gain.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.22);
+  }
+
+  playHit() {
+    if (!this.unlocked || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, t);
+    osc.frequency.exponentialRampToValueAtTime(42, t + 0.26);
+    gain.gain.setValueAtTime(0.3, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.3);
+  }
+
+  playFanfare() {
+    if (!this.unlocked || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const chord = [523.25, 659.25, 783.99, 1046.5];
+    chord.forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const st = t + i * 0.09;
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.18, st + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.65);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(st);
+      osc.stop(st + 0.7);
+    });
   }
 }
