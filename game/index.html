@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Dawnwing</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main id="stage" class="stage" aria-label="Dawnwing Flight Game">
+    <canvas id="game-canvas" width="1280" height="720"></canvas>
+
+    <!-- Quiet Aviation HUD (visible in play & storm) -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-group hud-left">
+        <div class="hud-card hud-score-card">
+          <span class="hud-label">Score</span>
+          <span id="hud-score" class="hud-value">0</span>
+        </div>
+        <div class="hud-card hud-combo-card" id="hud-combo-wrap">
+          <span class="hud-label">Combo</span>
+          <span id="hud-combo" class="hud-value hud-accent">x1</span>
+        </div>
+        <div class="hud-card hud-best-card">
+          <span class="hud-label">Best</span>
+          <span id="hud-best" class="hud-value hud-muted">0</span>
+        </div>
+      </div>
+
+      <div id="event-banner" class="event-banner hidden" role="status">
+        <span class="event-dot" id="event-dot"></span>
+        <span class="event-name" id="event-name">Dawn Calm</span>
+        <span class="event-sub" id="event-sub">Thread the rings</span>
+      </div>
+
+      <div class="hud-group hud-right">
+        <div class="hud-card hud-dash-card">
+          <span class="hud-label">Dash</span>
+          <div class="dash-track" aria-label="Dash charge">
+            <div id="hud-dash-fill" class="dash-fill"></div>
+          </div>
+        </div>
+        <div class="hud-card hud-hull-card" aria-label="Airframe integrity">
+          <span class="hud-label">Hull</span>
+          <div id="hud-hull" class="hull-pips">
+            <span class="hull-pip active"></span>
+            <span class="hull-pip active"></span>
+            <span class="hull-pip active"></span>
+          </div>
+        </div>
+        <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle sound" title="Toggle sound (M)">
+          <svg id="icon-sound-on" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg id="icon-sound-off" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Single-line unobtrusive control hint during flight -->
+    <div id="controls-hint" class="controls-hint hidden">
+      <span>Move mouse or WASD / Arrows to steer</span>
+      <span class="hint-sep" aria-hidden="true">·</span>
+      <span><kbd>Space</kbd> or Click to dash</span>
+    </div>
+
+    <!-- Alive Title Overlay (positioned in calm upper-center sky) -->
+    <section id="title-overlay" class="overlay title-overlay" aria-label="Start screen">
+      <div class="title-block">
+        <p class="title-kicker">Dawn Valley Courier</p>
+        <h1 class="title-wordmark">Dawnwing</h1>
+        <p class="title-sub">Thread sky rings, graze storm bolts, and ride shifting dawn winds</p>
+        <div class="title-actions">
+          <button id="btn-start" class="btn-primary" type="button">Click to Fly</button>
+          <span class="title-best-badge" id="title-best">Best 0</span>
+        </div>
+        <p class="title-controls">Steer with Mouse, Touch, or WASD / Arrows · <kbd>Space</kbd> to Dash</p>
+      </div>
+    </section>
+
+    <!-- Compact Game Over Overlay -->
+    <section id="gameover-overlay" class="overlay gameover-overlay hidden" aria-label="Flight summary">
+      <div class="gameover-card">
+        <p class="gameover-eyebrow">Flight ended</p>
+        <h2 class="gameover-title">Downed over the valley</h2>
+        <div class="gameover-stats">
+          <div class="stat-item">
+            <span class="stat-label">Score</span>
+            <span id="go-score" class="stat-num">0</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Best</span>
+            <span id="go-best" class="stat-num">0</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Max combo</span>
+            <span id="go-combo" class="stat-num">x1</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Rings</span>
+            <span id="go-rings" class="stat-num">0</span>
+          </div>
+        </div>
+        <div class="gameover-actions">
+          <button id="btn-restart" class="btn-primary" type="button">Fly Again</button>
+          <span class="gameover-key">or press <kbd>R</kbd></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
