@@ -1,9 +1,7 @@
-// Pure Canvas 2D Blender-style low-poly 3D renderer for DAWNPOST v4:
-// Smooth per-facet gradient shading, antialiasing, golden-hour dawn sky + volumetric sun rays,
-// snow-capped rim-lit mountains, patchwork fields, turquoise river + stone bridge, dense pine woods,
-// glowing village cottages with chimneys, detailed hot-air balloons, two golden holographic ghost
-// planes with dashed route arcs, prominent banked bush plane DP-27, and first-person cockpit with
-// live-animated aviation control yoke (kemudi/setir pesawat).
+// HiDPI antialiased Canvas 2D 3D scene renderer for DAWNPOST v4.
+// Delivers smooth per-facet gradient shading, volumetric dawn sunrise, rim-lit mountains,
+// detailed hot-air balloons, dual golden holographic ghost planes with curved dashed route arcs,
+// prominent banking bush plane DP-27, and first-person cockpit with live-animated control yoke.
 
 import {
   clamp,
@@ -25,54 +23,53 @@ import { sampleTerrainY, WATER_Y } from './world.js';
 import { buildAircraftWorldTris, buildGhostPlaneGeometry, transformLocalToWorld } from './aircraft.js';
 
 export function buildFrameCamera(state, width, height) {
-  const p = state.plane;
-  const basis = basisFromEuler(p.yaw, p.pitch, p.roll);
+  const craft = state.plane;
+  const basis = basisFromEuler(craft.yaw, craft.pitch, craft.roll);
 
   if (state.cameraMode === 'cockpit' && state.mode !== 'title' && state.mode !== 'debrief') {
-    const scale = 1.95;
-    const eye = transformLocalToWorld(p, basis, scale, { x: 0, y: 0.72, z: 0.58 });
-    const target = {
-      x: eye.x + basis.forward.x * 165 - basis.up.x * 5,
-      y: eye.y + basis.forward.y * 165 - basis.up.y * 5,
-      z: eye.z + basis.forward.z * 165 - basis.up.z * 5,
+    const pilotEye = transformLocalToWorld(craft, basis, 1.95, { x: 0, y: 0.72, z: 0.58 });
+    const lookPoint = {
+      x: pilotEye.x + basis.forward.x * 165 - basis.up.x * 5,
+      y: pilotEye.y + basis.forward.y * 165 - basis.up.y * 5,
+      z: pilotEye.z + basis.forward.z * 165 - basis.up.z * 5,
     };
-    const cam = makeCamera(eye, target, basis.up, 56, width, height);
-    cam.near = 0.7;
-    return cam;
+    const cockpitCam = makeCamera(pilotEye, lookPoint, basis.up, 56, width, height);
+    cockpitCam.near = 0.7;
+    return cockpitCam;
   }
 
-  // Heroic close chase camera matching mock-v4 composition
-  const shakeX = state.camera.shake > 0 ? Math.sin(state.time * 57) * state.camera.shake * 0.85 : 0;
-  const shakeY = state.camera.shake > 0 ? Math.cos(state.time * 43) * state.camera.shake * 0.65 : 0;
-  const eye = {
-    x: state.camera.eye.x + shakeX,
-    y: state.camera.eye.y + shakeY,
+  const jx = state.camera.shake > 0 ? Math.sin(state.time * 57) * state.camera.shake * 0.85 : 0;
+  const jy = state.camera.shake > 0 ? Math.cos(state.time * 43) * state.camera.shake * 0.65 : 0;
+  const eyePos = {
+    x: state.camera.eye.x + jx,
+    y: state.camera.eye.y + jy,
     z: state.camera.eye.z,
   };
-  const lookAhead = state.mode === 'debrief' ? 92 : 128;
-  const target = {
-    x: p.x + basis.forward.x * lookAhead,
-    y: p.y + basis.forward.y * lookAhead + (state.mode === 'title' ? 7.5 : state.mode === 'debrief' ? 9.5 : 0.8),
-    z: p.z + basis.forward.z * lookAhead,
+  const aimDist = state.mode === 'debrief' ? 92 : 128;
+  const aimLift = state.mode === 'title' ? 7.5 : state.mode === 'debrief' ? 9.5 : 0.8;
+  const aimPoint = {
+    x: craft.x + basis.forward.x * aimDist,
+    y: craft.y + basis.forward.y * aimDist + aimLift,
+    z: craft.z + basis.forward.z * aimDist,
   };
 
-  const rLag = state.camera.rollLag * 0.42;
-  const upHint = {
-    x: -Math.sin(rLag) * Math.cos(p.yaw),
-    y: Math.cos(rLag),
-    z: Math.sin(rLag) * Math.sin(p.yaw),
+  const lag = state.camera.rollLag * 0.42;
+  const upVec = {
+    x: -Math.sin(lag) * Math.cos(craft.yaw),
+    y: Math.cos(lag),
+    z: Math.sin(lag) * Math.sin(craft.yaw),
   };
-
-  const speedFov = 53 + clamp((p.speed - 38) * 0.16, -2, 5);
-  return makeCamera(eye, target, upHint, speedFov, width, height);
+  const dynamicFov = 53 + clamp((craft.speed - 38) * 0.16, -2, 5);
+  return makeCamera(eyePos, aimPoint, upVec, dynamicFov, width, height);
 }
 
-function drawSkyAndSun(ctx, cam, leg, width, height) {
-  const pitchAngle = Math.asin(clamp(cam.forward.y, -0.95, 0.95));
-  const horizonY = clamp(cam.cy + Math.tan(pitchAngle) * cam.focal, -height * 0.35, height * 1.15);
-
+function paintDawnSky(ctx, cam, leg, width, height) {
+  const pitchRad = Math.asin(clamp(cam.forward.y, -0.95, 0.95));
+  const horizonLine = clamp(cam.cy + Math.tan(pitchRad) * cam.focal, -height * 0.35, height * 1.15);
   const pal = leg.palette;
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, Math.max(height * 0.66, horizonY + 110));
+
+  const skySpan = Math.max(height * 0.66, horizonLine + 110);
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, skySpan);
   skyGrad.addColorStop(0.0, pal.skyTop);
   skyGrad.addColorStop(0.3, pal.skyMid);
   skyGrad.addColorStop(0.58, pal.skyWarm);
@@ -81,53 +78,51 @@ function drawSkyAndSun(ctx, cam, leg, width, height) {
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle indigo-to-rose diagonal dawn wash for depth
-  const sideWash = ctx.createLinearGradient(0, 0, width, height * 0.65);
-  sideWash.addColorStop(0.0, 'rgba(18, 22, 68, 0.34)');
-  sideWash.addColorStop(0.5, 'rgba(128, 66, 138, 0.08)');
-  sideWash.addColorStop(1.0, 'rgba(255, 176, 114, 0.22)');
-  ctx.fillStyle = sideWash;
-  ctx.fillRect(0, 0, width, Math.max(height * 0.7, horizonY + 120));
+  // Diagonal indigo-to-apricot atmospheric wash
+  const diagGrad = ctx.createLinearGradient(0, 0, width, height * 0.65);
+  diagGrad.addColorStop(0.0, 'rgba(18, 22, 68, 0.34)');
+  diagGrad.addColorStop(0.5, 'rgba(128, 66, 138, 0.08)');
+  diagGrad.addColorStop(1.0, 'rgba(255, 176, 114, 0.22)');
+  ctx.fillStyle = diagGrad;
+  ctx.fillRect(0, 0, width, Math.max(height * 0.7, horizonLine + 120));
 
-  if (horizonY < height) {
-    const lowGrad = ctx.createLinearGradient(0, horizonY - 20, 0, height);
-    lowGrad.addColorStop(0, '#d89892');
-    lowGrad.addColorStop(0.45, '#969454');
-    lowGrad.addColorStop(1, '#4c6e46');
-    ctx.fillStyle = lowGrad;
-    ctx.fillRect(0, Math.max(0, horizonY - 2), width, height - Math.max(0, horizonY - 2));
+  if (horizonLine < height) {
+    const floorGrad = ctx.createLinearGradient(0, horizonLine - 20, 0, height);
+    floorGrad.addColorStop(0.0, '#d89892');
+    floorGrad.addColorStop(0.45, '#969454');
+    floorGrad.addColorStop(1.0, '#4c6e46');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, Math.max(0, horizonLine - 2), width, height - Math.max(0, horizonLine - 2));
   }
 
-  // Dawn sun radial bloom + subtle golden volumetric crepuscular rays
-  const sunWorld = {
+  // Sunrise disc, broad atmospheric halo, and soft crepuscular rays
+  const sunFar = {
     x: cam.eye.x + leg.sunDir.x * 4200,
     y: cam.eye.y + leg.sunDir.y * 4200,
     z: cam.eye.z + leg.sunDir.z * 4200,
   };
-  const sp = projectWorldPoint(cam, sunWorld);
-  if (sp) {
-    // Wide golden atmospheric bloom
-    const glowR = width * 0.44;
-    const bloom = ctx.createRadialGradient(sp.x, sp.y, 8, sp.x, sp.y, glowR);
-    bloom.addColorStop(0.0, 'rgba(255, 250, 220, 0.96)');
-    bloom.addColorStop(0.12, 'rgba(255, 220, 152, 0.68)');
-    bloom.addColorStop(0.36, 'rgba(255, 166, 132, 0.30)');
-    bloom.addColorStop(0.7, 'rgba(236, 120, 138, 0.10)');
-    bloom.addColorStop(1.0, 'rgba(255, 140, 130, 0.0)');
-    ctx.fillStyle = bloom;
+  const sunPx = projectWorldPoint(cam, sunFar);
+  if (sunPx) {
+    const haloRad = width * 0.44;
+    const halo = ctx.createRadialGradient(sunPx.x, sunPx.y, 8, sunPx.x, sunPx.y, haloRad);
+    halo.addColorStop(0.0, 'rgba(255, 250, 220, 0.96)');
+    halo.addColorStop(0.12, 'rgba(255, 220, 152, 0.68)');
+    halo.addColorStop(0.36, 'rgba(255, 166, 132, 0.30)');
+    halo.addColorStop(0.7, 'rgba(236, 120, 138, 0.10)');
+    halo.addColorStop(1.0, 'rgba(255, 140, 130, 0.0)');
+    ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(sp.x, sp.y, glowR, 0, Math.PI * 2);
+    ctx.arc(sunPx.x, sunPx.y, haloRad, 0, Math.PI * 2);
     ctx.fill();
 
-    // Soft sunbeams radiating above mountain saddle
     ctx.save();
-    ctx.translate(sp.x, sp.y);
-    for (let i = 0; i < 6; i++) {
-      const ang = -Math.PI * 0.88 + i * 0.24;
-      const rayGrad = ctx.createLinearGradient(0, 0, Math.cos(ang) * 440, Math.sin(ang) * 440);
-      rayGrad.addColorStop(0, 'rgba(255, 236, 184, 0.12)');
-      rayGrad.addColorStop(1, 'rgba(255, 210, 150, 0.0)');
-      ctx.fillStyle = rayGrad;
+    ctx.translate(sunPx.x, sunPx.y);
+    for (let r = 0; r < 6; r++) {
+      const ang = -Math.PI * 0.88 + r * 0.24;
+      const beam = ctx.createLinearGradient(0, 0, Math.cos(ang) * 440, Math.sin(ang) * 440);
+      beam.addColorStop(0, 'rgba(255, 236, 184, 0.12)');
+      beam.addColorStop(1, 'rgba(255, 210, 150, 0.0)');
+      ctx.fillStyle = beam;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(Math.cos(ang - 0.055) * 440, Math.sin(ang - 0.055) * 440);
@@ -137,87 +132,59 @@ function drawSkyAndSun(ctx, cam, leg, width, height) {
     }
     ctx.restore();
 
-    // Sun core disc
     ctx.fillStyle = pal.sunCore;
     ctx.beginPath();
-    ctx.arc(sp.x, sp.y, 24, 0, Math.PI * 2);
+    ctx.arc(sunPx.x, sunPx.y, 24, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  return horizonY;
+  return horizonLine;
 }
 
-// Detailed 12-segment multi-stripe hot-air balloons with burner glow, rigging lines & wicker basket
-function buildBalloonTris(world, time) {
-  const out = [];
-  const rigs = [];
-  for (const b of world.balloons) {
-    const bx = b.x + Math.sin(time * 0.14 + b.phase) * 24;
-    const by = b.y + Math.sin(time * 0.45 + b.phase) * 12;
-    const bz = b.z + Math.cos(time * 0.11 + b.phase) * 16;
-    const r = b.r;
-    const segs = 12;
-    const rings = [
-      { y: -r * 1.15, rad: r * 0.22 },
-      { y: -r * 0.65, rad: r * 0.64 },
-      { y: -r * 0.05, rad: r * 0.96 },
-      { y: r * 0.52, rad: r * 0.94 },
-      { y: r * 0.96, rad: r * 0.56 },
-      { y: r * 1.2, rad: 0.01 },
-    ];
+function generateBalloonGeometry(world, clock) {
+  const facets = [];
+  const tetherPairs = [];
+  const profile = [
+    [-1.15, 0.22],
+    [-0.65, 0.64],
+    [-0.05, 0.96],
+    [0.52, 0.94],
+    [0.96, 0.56],
+    [1.2, 0.01],
+  ];
 
-    for (let rk = 0; rk < rings.length - 1; rk++) {
-      const r0 = rings[rk];
-      const r1 = rings[rk + 1];
-      for (let i = 0; i < segs; i++) {
-        const a0 = (i / segs) * Math.PI * 2 + b.phase;
-        const a1 = ((i + 1) / segs) * Math.PI * 2 + b.phase;
-        const p00 = { x: bx + Math.cos(a0) * r0.rad, y: by + r0.y, z: bz + Math.sin(a0) * r0.rad };
-        const p10 = { x: bx + Math.cos(a1) * r0.rad, y: by + r0.y, z: bz + Math.sin(a1) * r0.rad };
-        const p01 = { x: bx + Math.cos(a0) * r1.rad, y: by + r1.y, z: bz + Math.sin(a0) * r1.rad };
-        const p11 = { x: bx + Math.cos(a1) * r1.rad, y: by + r1.y, z: bz + Math.sin(a1) * r1.rad };
-        // Vertical gore stripes with accent equatorial band
-        const col = rk === 2 ? b.colors[(i + 1) % b.colors.length] : b.colors[i % b.colors.length];
-        const n1 = norm3({
-          x: Math.cos((a0 + a1) * 0.5),
-          y: rk >= 3 ? 0.52 : rk === 0 ? -0.42 : 0.05,
-          z: Math.sin((a0 + a1) * 0.5),
-        });
-        out.push({
-          v: [p00, p01, p11],
-          n: n1,
-          color: col,
-          layer: 4,
-          fogScale: 0.58,
-          strokeSame: true,
-          alpha: 1,
-          smoothGrad: true,
-          gradStrength: 0.09,
-        });
-        if (r1.rad > 0.1) {
-          out.push({
-            v: [p00, p11, p10],
-            n: n1,
-            color: col,
-            layer: 4,
-            fogScale: 0.58,
-            strokeSame: true,
-            alpha: 1,
-            smoothGrad: true,
-            gradStrength: 0.09,
-          });
+  for (const bln of world.balloons) {
+    const cx = bln.x + Math.sin(clock * 0.14 + bln.phase) * 24;
+    const cy = bln.y + Math.sin(clock * 0.45 + bln.phase) * 12;
+    const cz = bln.z + Math.cos(clock * 0.11 + bln.phase) * 16;
+    const rad = bln.r;
+    const gores = 12;
+
+    for (let band = 0; band < profile.length - 1; band++) {
+      const [yLo, rLo] = [profile[band][0] * rad, profile[band][1] * rad];
+      const [yHi, rHi] = [profile[band + 1][0] * rad, profile[band + 1][1] * rad];
+      for (let g = 0; g < gores; g++) {
+        const a0 = (g / gores) * Math.PI * 2 + bln.phase;
+        const a1 = ((g + 1) / gores) * Math.PI * 2 + bln.phase;
+        const q00 = { x: cx + Math.cos(a0) * rLo, y: cy + yLo, z: cz + Math.sin(a0) * rLo };
+        const q10 = { x: cx + Math.cos(a1) * rLo, y: cy + yLo, z: cz + Math.sin(a1) * rLo };
+        const q01 = { x: cx + Math.cos(a0) * rHi, y: cy + yHi, z: cz + Math.sin(a0) * rHi };
+        const q11 = { x: cx + Math.cos(a1) * rHi, y: cy + yHi, z: cz + Math.sin(a1) * rHi };
+        const tone = band === 2 ? bln.colors[(g + 1) % bln.colors.length] : bln.colors[g % bln.colors.length];
+        const midA = (a0 + a1) * 0.5;
+        const normal = norm3({ x: Math.cos(midA), y: band >= 3 ? 0.52 : band === 0 ? -0.42 : 0.05, z: Math.sin(midA) });
+
+        facets.push({ v: [q00, q01, q11], n: normal, color: tone, layer: 4, fogScale: 0.58, strokeSame: true, alpha: 1, smoothGrad: true, gradStrength: 0.09 });
+        if (rHi > 0.1) {
+          facets.push({ v: [q00, q11, q10], n: normal, color: tone, layer: 4, fogScale: 0.58, strokeSame: true, alpha: 1, smoothGrad: true, gradStrength: 0.09 });
         }
       }
     }
 
-    // Warm burner flame glow inside balloon skirt
-    const flameY = by - r * 1.24;
-    out.push({
-      v: [
-        { x: bx - r * 0.12, y: flameY, z: bz },
-        { x: bx + r * 0.12, y: flameY, z: bz },
-        { x: bx, y: flameY + r * 0.22, z: bz },
-      ],
+    // Glowing propane burner flame at throat
+    const fy = cy - rad * 1.24;
+    facets.push({
+      v: [{ x: cx - rad * 0.12, y: fy, z: cz }, { x: cx + rad * 0.12, y: fy, z: cz }, { x: cx, y: fy + rad * 0.22, z: cz }],
       n: { x: 0, y: 0, z: -1 },
       color: [255, 214, 108],
       layer: 4,
@@ -227,53 +194,44 @@ function buildBalloonTris(world, time) {
       alpha: 0.9,
     });
 
-    // Wicker gondola basket (4 faces) + rigging cords
-    const gy = by - r * 1.56;
-    const gs = r * 0.19;
-    const basketCol = [128, 86, 54];
-    const rimCol = [166, 118, 76];
-    const g0 = { x: bx - gs, y: gy - gs, z: bz - gs };
-    const g1 = { x: bx + gs, y: gy - gs, z: bz - gs };
-    const g2 = { x: bx + gs, y: gy + gs, z: bz - gs };
-    const g3 = { x: bx - gs, y: gy + gs, z: bz - gs };
-    out.push({ v: [g0, g3, g2], n: { x: 0, y: 0, z: -1 }, color: basketCol, layer: 4, doubleSided: true, fogScale: 0.58, alpha: 1 });
-    out.push({ v: [g0, g2, g1], n: { x: 0, y: 0, z: -1 }, color: rimCol, layer: 4, doubleSided: true, fogScale: 0.58, alpha: 1 });
+    // Gondola basket & suspension cables
+    const by = cy - rad * 1.56;
+    const bs = rad * 0.19;
+    const b0 = { x: cx - bs, y: by - bs, z: cz - bs };
+    const b1 = { x: cx + bs, y: by - bs, z: cz - bs };
+    const b2 = { x: cx + bs, y: by + bs, z: cz - bs };
+    const b3 = { x: cx - bs, y: by + bs, z: cz - bs };
+    facets.push({ v: [b0, b3, b2], n: { x: 0, y: 0, z: -1 }, color: [128, 86, 54], layer: 4, doubleSided: true, fogScale: 0.58, alpha: 1 });
+    facets.push({ v: [b0, b2, b1], n: { x: 0, y: 0, z: -1 }, color: [166, 118, 76], layer: 4, doubleSided: true, fogScale: 0.58, alpha: 1 });
 
-    rigs.push([
-      [{ x: bx - r * 0.18, y: by - r * 1.15, z: bz }, { x: bx - gs, y: gy + gs, z: bz }],
-      [{ x: bx + r * 0.18, y: by - r * 1.15, z: bz }, { x: bx + gs, y: gy + gs, z: bz }],
+    tetherPairs.push([
+      [{ x: cx - rad * 0.18, y: cy - rad * 1.15, z: cz }, { x: cx - bs, y: by + bs, z: cz }],
+      [{ x: cx + rad * 0.18, y: cy - rad * 1.15, z: cz }, { x: cx + bs, y: by + bs, z: cz }],
     ]);
   }
-  return { tris: out, rigs };
+  return { facets, tetherPairs };
 }
 
-function collectDrawableTris(tris, cam, leg, offset = null, outList) {
-  const shadeOpts = {
-    sunDir: leg.sunDir,
-    fogCol: leg.palette.fog,
-  };
-  const ox = offset ? offset.x : 0;
-  const oy = offset ? offset.y : 0;
-  const oz = offset ? offset.z : 0;
+function projectAndShadeBatch(tris, cam, leg, shift, bucket) {
+  const sx = shift ? shift.x : 0;
+  const sy = shift ? shift.y : 0;
+  const sz = shift ? shift.z : 0;
+  const hasShift = Boolean(sx || sy || sz);
 
   for (let i = 0; i < tris.length; i++) {
-    const t = tris[i];
-    const v0 = ox || oy || oz ? { x: t.v[0].x + ox, y: t.v[0].y + oy, z: t.v[0].z + oz } : t.v[0];
-    const v1 = ox || oy || oz ? { x: t.v[1].x + ox, y: t.v[1].y + oy, z: t.v[1].z + oz } : t.v[1];
-    const v2 = ox || oy || oz ? { x: t.v[2].x + ox, y: t.v[2].y + oy, z: t.v[2].z + oz } : t.v[2];
+    const tri = tris[i];
+    const p0 = hasShift ? { x: tri.v[0].x + sx, y: tri.v[0].y + sy, z: tri.v[0].z + sz } : tri.v[0];
+    const p1 = hasShift ? { x: tri.v[1].x + sx, y: tri.v[1].y + sy, z: tri.v[1].z + sz } : tri.v[1];
+    const p2 = hasShift ? { x: tri.v[2].x + sx, y: tri.v[2].y + sy, z: tri.v[2].z + sz } : tri.v[2];
 
-    const c0 = worldToCam(cam, v0);
-    const c1 = worldToCam(cam, v1);
-    const c2 = worldToCam(cam, v2);
+    const c0 = worldToCam(cam, p0);
+    const c1 = worldToCam(cam, p1);
+    const c2 = worldToCam(cam, p2);
 
     if (c0.z <= cam.near && c1.z <= cam.near && c2.z <= cam.near) continue;
-    const avgZ = (c0.z + c1.z + c2.z) / 3;
-    if (avgZ > cam.far) continue;
+    if ((c0.z + c1.z + c2.z) / 3 > cam.far) continue;
 
-    if (!t.doubleSided) {
-      const viewVec = sub3(v0, cam.eye);
-      if (dot3(t.n, viewVec) >= 0) continue;
-    }
+    if (!tri.doubleSided && dot3(tri.n, sub3(p0, cam.eye)) >= 0) continue;
 
     let poly = [c0, c1, c2];
     if (c0.z < cam.near || c1.z < cam.near || c2.z < cam.near) {
@@ -281,422 +239,426 @@ function collectDrawableTris(tris, cam, leg, offset = null, outList) {
       if (poly.length < 3) continue;
     }
 
-    const pts = [];
-    let minX = 1e9;
-    let maxX = -1e9;
-    let minY = 1e9;
-    let maxY = -1e9;
-    let depthSum = 0;
+    const screenPts = new Array(poly.length);
+    let loX = Infinity;
+    let hiX = -Infinity;
+    let loY = Infinity;
+    let hiY = -Infinity;
+    let sumZ = 0;
     for (let k = 0; k < poly.length; k++) {
       const sp = projectCamPoint(cam, poly[k]);
-      pts.push(sp);
-      if (sp.x < minX) minX = sp.x;
-      if (sp.x > maxX) maxX = sp.x;
-      if (sp.y < minY) minY = sp.y;
-      if (sp.y > maxY) maxY = sp.y;
-      depthSum += poly[k].z;
+      screenPts[k] = sp;
+      if (sp.x < loX) loX = sp.x;
+      if (sp.x > hiX) hiX = sp.x;
+      if (sp.y < loY) loY = sp.y;
+      if (sp.y > hiY) hiY = sp.y;
+      sumZ += poly[k].z;
     }
-    if (maxX < -80 || minX > cam.width + 80 || maxY < -80 || minY > cam.height + 80) continue;
+    if (hiX < -80 || loX > cam.width + 80 || hiY < -80 || loY > cam.height + 80) continue;
 
-    const zSort = depthSum / poly.length;
-    const rgb = shadeDawnRgb(t.color, t.n, zSort, {
-      ...shadeOpts,
-      emissive: t.emissive,
-      fogScale: t.fogScale,
-      alpha: t.alpha,
-      isCloud: t.isCloud,
-      isSnow: t.isSnow,
-      isWater: t.isWater,
-      sunStrength: t.isPlane ? 0.88 : t.isWater ? 0.68 : 0.98,
-      keyStrength: t.isPlane ? 0.52 : 0.38,
-      ambStrength: t.isPlane ? 0.7 : 0.58,
-      rimStrength: t.isPlane ? 0.34 : 0.24,
+    const meanZ = sumZ / poly.length;
+    const litRgb = shadeDawnRgb(tri.color, tri.n, meanZ, {
+      sunDir: leg.sunDir,
+      fogCol: leg.palette.fog,
+      emissive: tri.emissive,
+      fogScale: tri.fogScale,
+      alpha: tri.alpha,
+      isCloud: tri.isCloud,
+      isSnow: tri.isSnow,
+      isWater: tri.isWater,
+      sunStrength: tri.isPlane ? 0.88 : tri.isWater ? 0.68 : 0.98,
+      keyStrength: tri.isPlane ? 0.52 : 0.38,
+      ambStrength: tri.isPlane ? 0.7 : 0.58,
+      rimStrength: tri.isPlane ? 0.34 : 0.24,
     });
 
-    const alpha = t.alpha ?? 1;
-    const useGrad = Boolean(t.smoothGrad && maxY - minY > 14 && alpha >= 0.85 && !t.emissive);
-    const grad = useGrad ? makeFacetGradientPair(rgb, t.gradStrength ?? 0.085, alpha) : null;
-
-    outList.push({
-      pts,
-      minY,
-      maxY,
-      z: zSort,
-      layer: t.layer,
-      fill: rgbToCss(rgb[0], rgb[1], rgb[2], alpha),
-      grad,
-      strokeSame: t.strokeSame !== false,
+    const alpha = tri.alpha ?? 1;
+    const needsGrad = Boolean(tri.smoothGrad && hiY - loY > 14 && alpha >= 0.85 && !tri.emissive);
+    bucket.push({
+      pts: screenPts,
+      loY,
+      hiY,
+      z: meanZ,
+      layer: tri.layer,
+      fillCss: rgbToCss(litRgb[0], litRgb[1], litRgb[2], alpha),
+      gradPair: needsGrad ? makeFacetGradientPair(litRgb, tri.gradStrength ?? 0.085, alpha) : null,
+      seamStroke: tri.strokeSame !== false,
     });
   }
 }
 
-function drawSortedTris(ctx, drawList) {
-  drawList.sort((a, b) => {
-    if (a.layer !== b.layer) return a.layer - b.layer;
-    return b.z - a.z;
-  });
-
+function rasterizeSortedQueue(ctx, queue) {
+  queue.sort((a, b) => (a.layer !== b.layer ? a.layer - b.layer : b.z - a.z));
   ctx.lineJoin = 'round';
-  for (let i = 0; i < drawList.length; i++) {
-    const item = drawList[i];
-    const pts = item.pts;
+  for (let i = 0; i < queue.length; i++) {
+    const q = queue[i];
+    const pts = q.pts;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
-    for (let k = 1; k < pts.length; k++) {
-      ctx.lineTo(pts[k].x, pts[k].y);
-    }
+    for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
     ctx.closePath();
 
-    if (item.grad) {
-      const g = ctx.createLinearGradient(0, item.minY, 0, item.maxY);
-      g.addColorStop(0, item.grad.hiCss);
-      g.addColorStop(1, item.grad.loCss);
-      ctx.fillStyle = g;
+    if (q.gradPair) {
+      const grad = ctx.createLinearGradient(0, q.loY, 0, q.hiY);
+      grad.addColorStop(0, q.gradPair.hiCss);
+      grad.addColorStop(1, q.gradPair.loCss);
+      ctx.fillStyle = grad;
     } else {
-      ctx.fillStyle = item.fill;
+      ctx.fillStyle = q.fillCss;
     }
     ctx.fill();
 
-    if (item.strokeSame) {
-      ctx.strokeStyle = item.fill;
+    if (q.seamStroke) {
+      ctx.strokeStyle = q.fillCss;
       ctx.lineWidth = 0.85;
       ctx.stroke();
     }
   }
 }
 
-function drawBalloonRigs(ctx, cam, rigs) {
-  ctx.strokeStyle = 'rgba(72, 54, 44, 0.55)';
-  ctx.lineWidth = 1.1;
-  for (const pair of rigs) {
-    for (const [a, b] of pair) {
-      const pa = projectWorldPoint(cam, a);
-      const pb = projectWorldPoint(cam, b);
-      if (!pa || !pb) continue;
-      ctx.beginPath();
-      ctx.moveTo(pa.x, pa.y);
-      ctx.lineTo(pb.x, pb.y);
-      ctx.stroke();
-    }
-  }
-}
+function paintGhostRoutePreviews(ctx, cam, state) {
+  if ((state.mode !== 'playing' && state.mode !== 'title') || state.cameraMode === 'cockpit') return;
 
-// Draw two golden holographic ghost planes with curved dashed route trajectories & 3D pins!
-function drawRouteGhostPreviews(ctx, cam, state) {
-  if (state.mode !== 'playing' && state.mode !== 'title') return;
-  if (state.cameraMode === 'cockpit') return;
+  const craft = state.plane;
+  const headingBasis = basisFromEuler(craft.yaw, 0, 0);
+  const showDual = state.routeDecisionOpen || state.mode === 'title';
 
-  const p = state.plane;
-  const routes = state.leg.routes;
-  const showBoth = state.routeDecisionOpen || state.mode === 'title';
+  for (let idx = 0; idx < state.leg.routes.length; idx++) {
+    const selected = state.selectedRoute === idx;
+    if (!showDual && !selected) continue;
 
-  for (let ri = 0; ri < routes.length; ri++) {
-    const isSelected = state.selectedRoute === ri;
-    if (!showBoth && !isSelected) continue;
+    const route = state.leg.routes[idx];
+    const strip = route.runway;
+    const isSafeBranch = idx === 0;
+    const glowMul = showDual ? (selected ? 1.0 : 0.88) : 0.72;
 
-    const rt = routes[ri];
-    const rw = rt.runway;
-    const isLeft = ri === 0;
-    const intensity = showBoth ? (isSelected ? 1.0 : 0.88) : 0.72;
+    const fwd = isSafeBranch ? 340 : 385;
+    const lat = isSafeBranch ? -48 : 98;
+    const lift = isSafeBranch ? 88 : 66;
+    const hover = Math.sin(state.time * 2.1 + idx * 2.2) * 3.8;
 
-    // Position both golden ghost planes clearly in the open sky between the left card & right sunrise!
-    const bob = Math.sin(state.time * 2.1 + ri * 2.2) * 3.8;
-    const basis = basisFromEuler(p.yaw, 0, 0);
-    const fwdDist = isLeft ? 340 : 385;
-    const sideOff = isLeft ? -48 : 98;
-    const upOff = isLeft ? 88 : 66;
-    const ghostPose = {
-      x: p.x + basis.forward.x * fwdDist + basis.right.x * sideOff,
-      y: p.y + upOff + bob,
-      z: p.z + basis.forward.z * fwdDist + basis.right.z * sideOff,
-      yaw: p.yaw + (isLeft ? -0.68 : 0.62),
-      pitch: isLeft ? 0.03 : 0.05,
-      roll: isLeft ? -0.26 : 0.24,
+    const holoPose = {
+      x: craft.x + headingBasis.forward.x * fwd + headingBasis.right.x * lat,
+      y: craft.y + lift + hover,
+      z: craft.z + headingBasis.forward.z * fwd + headingBasis.right.z * lat,
+      yaw: craft.yaw + (isSafeBranch ? -0.68 : 0.62),
+      pitch: isSafeBranch ? 0.03 : 0.05,
+      roll: isSafeBranch ? -0.26 : 0.24,
     };
 
-    // Curved golden dashed trajectory arc sweeping from ghost plane down to destination pin
-    const destPin = {
-      x: rw.x,
-      y: rw.y + (isLeft ? 48 : 54),
-      z: rw.z - rw.length * 0.25,
-    };
-    const ctrlPt = {
-      x: lerp(ghostPose.x, destPin.x, 0.48) + (isLeft ? -85 : 95),
-      y: Math.max(ghostPose.y, destPin.y) + 26,
-      z: lerp(ghostPose.z, destPin.z, 0.48),
+    const endPin = { x: strip.x, y: strip.y + (isSafeBranch ? 48 : 54), z: strip.z - strip.length * 0.25 };
+    const midCtrl = {
+      x: lerp(holoPose.x, endPin.x, 0.48) + (isSafeBranch ? -85 : 95),
+      y: Math.max(holoPose.y, endPin.y) + 26,
+      z: lerp(holoPose.z, endPin.z, 0.48),
     };
 
-    const arcPts = [];
-    const steps = 26;
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const it = 1 - t;
-      const wp = {
-        x: it * it * ghostPose.x + 2 * it * t * ctrlPt.x + t * t * destPin.x,
-        y: it * it * ghostPose.y + 2 * it * t * ctrlPt.y + t * t * destPin.y,
-        z: it * it * ghostPose.z + 2 * it * t * ctrlPt.z + t * t * destPin.z,
-      };
-      const sp = projectWorldPoint(cam, wp);
-      if (sp) arcPts.push(sp);
+    // Sample quadratic Bezier golden dashed trajectory
+    const curvePts = [];
+    for (let s = 0; s <= 26; s++) {
+      const t = s / 26;
+      const u = 1 - t;
+      const sp = projectWorldPoint(cam, {
+        x: u * u * holoPose.x + 2 * u * t * midCtrl.x + t * t * endPin.x,
+        y: u * u * holoPose.y + 2 * u * t * midCtrl.y + t * t * endPin.y,
+        z: u * u * holoPose.z + 2 * u * t * midCtrl.z + t * t * endPin.z,
+      });
+      if (sp) curvePts.push(sp);
     }
 
-    if (arcPts.length >= 2) {
+    if (curvePts.length >= 2) {
       ctx.save();
       ctx.lineCap = 'round';
-      // Soft amber outer aura along dashed route
-      ctx.strokeStyle = `rgba(255, 206, 86, ${(0.32 * intensity).toFixed(2)})`;
-      ctx.lineWidth = 6.5;
       ctx.setLineDash([8, 10]);
       ctx.lineDashOffset = -state.time * 28;
       ctx.beginPath();
-      ctx.moveTo(arcPts[0].x, arcPts[0].y);
-      for (let k = 1; k < arcPts.length; k++) ctx.lineTo(arcPts[k].x, arcPts[k].y);
+      ctx.moveTo(curvePts[0].x, curvePts[0].y);
+      for (let k = 1; k < curvePts.length; k++) ctx.lineTo(curvePts[k].x, curvePts[k].y);
+      ctx.strokeStyle = `rgba(255, 206, 86, ${(0.32 * glowMul).toFixed(2)})`;
+      ctx.lineWidth = 6.5;
       ctx.stroke();
-
-      // Crisp bright golden dashes
-      ctx.strokeStyle = `rgba(255, 240, 168, ${(0.95 * intensity).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(255, 240, 168, ${(0.95 * glowMul).toFixed(2)})`;
       ctx.lineWidth = 2.4;
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
     }
 
-    // Draw the luminous golden holographic ghost plane itself (bold & unmistakable)
-    const ghost = buildGhostPlaneGeometry(ghostPose, isLeft ? 4.4 : 4.2);
+    // Translucent golden hologram silhouette + double-pass neon-gold wireframe
+    const holo = buildGhostPlaneGeometry(holoPose, isSafeBranch ? 4.4 : 4.2);
     ctx.save();
-    // Translucent warm gold interior fill shells
-    ctx.fillStyle = `rgba(255, 214, 96, ${(0.18 * intensity).toFixed(2)})`;
-    for (const poly of ghost.shells) {
-      const spts = poly.map((pt) => projectWorldPoint(cam, pt)).filter(Boolean);
-      if (spts.length < 3) continue;
+    ctx.fillStyle = `rgba(255, 214, 96, ${(0.18 * glowMul).toFixed(2)})`;
+    for (const poly of holo.shells) {
+      const projected = poly.map((v) => projectWorldPoint(cam, v)).filter(Boolean);
+      if (projected.length < 3) continue;
       ctx.beginPath();
-      ctx.moveTo(spts[0].x, spts[0].y);
-      for (let k = 1; k < spts.length; k++) ctx.lineTo(spts[k].x, spts[k].y);
+      ctx.moveTo(projected[0].x, projected[0].y);
+      for (let k = 1; k < projected.length; k++) ctx.lineTo(projected[k].x, projected[k].y);
       ctx.closePath();
       ctx.fill();
     }
 
-    // Outer glow wireframe pass + sharp bright gold wireframe pass
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const drawWirePass = (stroke, widthPx) => {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = widthPx;
+    for (const [css, lw] of [
+      [`rgba(255, 198, 72, ${(0.34 * glowMul).toFixed(2)})`, 5.2],
+      [`rgba(255, 242, 166, ${(0.92 * glowMul).toFixed(2)})`, 1.7],
+    ]) {
+      ctx.strokeStyle = css;
+      ctx.lineWidth = lw;
       ctx.beginPath();
-      for (const [a, b] of ghost.lines) {
-        const pa = projectWorldPoint(cam, a);
-        const pb = projectWorldPoint(cam, b);
-        if (!pa || !pb) continue;
-        ctx.moveTo(pa.x, pa.y);
-        ctx.lineTo(pb.x, pb.y);
+      for (const [vA, vB] of holo.lines) {
+        const sA = projectWorldPoint(cam, vA);
+        const sB = projectWorldPoint(cam, vB);
+        if (!sA || !sB) continue;
+        ctx.moveTo(sA.x, sA.y);
+        ctx.lineTo(sB.x, sB.y);
       }
       ctx.stroke();
-    };
-    drawWirePass(`rgba(255, 198, 72, ${(0.34 * intensity).toFixed(2)})`, 5.2);
-    drawWirePass(`rgba(255, 242, 166, ${(0.92 * intensity).toFixed(2)})`, 1.7);
+    }
 
-    // Spinning golden holographic prop ring on ghost nose
-    const gpc = worldToCam(cam, ghost.propCenter);
-    if (gpc.z > cam.near + 2) {
-      const gsp = projectCamPoint(cam, gpc);
-      const gr = clamp((5.6 * cam.focal) / gpc.z, 6, 36);
-      ctx.strokeStyle = `rgba(255, 238, 152, ${(0.72 * intensity).toFixed(2)})`;
+    const propCam = worldToCam(cam, holo.propCenter);
+    if (propCam.z > cam.near + 2) {
+      const sp = projectCamPoint(cam, propCam);
+      ctx.strokeStyle = `rgba(255, 238, 152, ${(0.72 * glowMul).toFixed(2)})`;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(gsp.x, gsp.y, gr, 0, Math.PI * 2);
+      ctx.arc(sp.x, sp.y, clamp((5.6 * cam.focal) / propCam.z, 6, 36), 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
   }
 }
 
-function drawGoldenRings(ctx, cam, state) {
-  // During the initial route-choice fork in chase view, highlight the distant hilltop approach ring cleanly
-  // so the two golden ghost planes, dashed arcs, and KELDA STRIP / THE LIGHT pins read without visual crowding.
-  let sourceRings = state.rings.filter((r) => !r.passed);
+function paintGoldenRings(ctx, cam, state) {
+  let visibleRings = state.rings.filter((r) => !r.passed);
   if (state.cameraMode === 'chase' && state.routeDecisionOpen && state.mode === 'playing') {
-    const riskyRings = state.leg.routes[1]?.rings || [];
-    sourceRings = riskyRings.length > 0 ? [{ ...riskyRings[riskyRings.length - 1], index: 0, passed: false, pulse: 0 }] : sourceRings.slice(-1);
+    const highRouteRings = state.leg.routes[1]?.rings ?? [];
+    visibleRings = highRouteRings.length > 0
+      ? [{ ...highRouteRings[highRouteRings.length - 1], index: 0, passed: false, pulse: 0 }]
+      : visibleRings.slice(-1);
   }
-  const ordered = sourceRings
-    .map((r) => ({ ring: r, cp: worldToCam(cam, r) }))
-    .filter((item) => item.cp.z > cam.near + 2 && item.cp.z < 4200)
+
+  const sorted = visibleRings
+    .map((ring) => ({ ring, cp: worldToCam(cam, ring) }))
+    .filter((entry) => entry.cp.z > cam.near + 2 && entry.cp.z < 4200)
     .sort((a, b) => b.cp.z - a.cp.z);
 
-  const nextActive = sourceRings[0];
-
-  for (const { ring, cp } of ordered) {
+  const leadRing = visibleRings[0];
+  for (const { ring, cp } of sorted) {
     const sp = projectCamPoint(cam, cp);
-    const pxR = clamp((ring.radius * cam.focal) / cp.z, 10, 210);
-    const isNext = nextActive && ring.index === nextActive.index;
-    const pulse = 1 + Math.sin(state.time * 3.6 + ring.pulse) * 0.04;
-    const r = pxR * pulse;
+    const active = Boolean(leadRing && ring.index === leadRing.index);
+    const rad = clamp((ring.radius * cam.focal) / cp.z, 10, 210) * (1 + Math.sin(state.time * 3.6 + ring.pulse) * 0.04);
 
     ctx.save();
     ctx.translate(sp.x, sp.y);
 
-    // Outer luminous golden dawn halo
-    const halo = ctx.createRadialGradient(0, 0, r * 0.65, 0, 0, r * 1.55);
-    halo.addColorStop(0.0, 'rgba(255, 224, 112, 0.0)');
-    halo.addColorStop(0.45, isNext ? 'rgba(255, 212, 88, 0.44)' : 'rgba(255, 212, 88, 0.2)');
-    halo.addColorStop(0.68, isNext ? 'rgba(255, 244, 178, 0.52)' : 'rgba(255, 234, 150, 0.24)');
-    halo.addColorStop(1.0, 'rgba(255, 196, 78, 0.0)');
-    ctx.fillStyle = halo;
+    const aura = ctx.createRadialGradient(0, 0, rad * 0.65, 0, 0, rad * 1.55);
+    aura.addColorStop(0.0, 'rgba(255, 224, 112, 0.0)');
+    aura.addColorStop(0.45, active ? 'rgba(255, 212, 88, 0.44)' : 'rgba(255, 212, 88, 0.2)');
+    aura.addColorStop(0.68, active ? 'rgba(255, 244, 178, 0.52)' : 'rgba(255, 234, 150, 0.24)');
+    aura.addColorStop(1.0, 'rgba(255, 196, 78, 0.0)');
+    ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2);
+    ctx.arc(0, 0, rad * 1.55, 0, Math.PI * 2);
     ctx.fill();
 
-    // Inner concentric ring (matches mock-v4 glowing concentric gold target!)
-    ctx.strokeStyle = isNext ? 'rgba(255, 230, 122, 0.72)' : 'rgba(255, 224, 120, 0.42)';
-    ctx.lineWidth = Math.max(1.5, r * 0.06);
+    // Inner concentric ring
+    ctx.strokeStyle = active ? 'rgba(255, 230, 122, 0.72)' : 'rgba(255, 224, 120, 0.42)';
+    ctx.lineWidth = Math.max(1.5, rad * 0.06);
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.64, 0, Math.PI * 2);
+    ctx.arc(0, 0, rad * 0.64, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Main golden rim
-    ctx.strokeStyle = isNext ? '#ffe784' : 'rgba(255, 226, 128, 0.68)';
-    ctx.lineWidth = Math.max(2.6, r * 0.11);
+    // Primary golden torus outline + inner highlight
+    ctx.strokeStyle = active ? '#ffe784' : 'rgba(255, 226, 128, 0.68)';
+    ctx.lineWidth = Math.max(2.6, rad * 0.11);
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.arc(0, 0, rad, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Crisp bright inner core
-    ctx.strokeStyle = isNext ? '#fff9d8' : 'rgba(255, 248, 208, 0.58)';
-    ctx.lineWidth = Math.max(1.2, r * 0.042);
+    ctx.strokeStyle = active ? '#fff9d8' : 'rgba(255, 248, 208, 0.58)';
+    ctx.lineWidth = Math.max(1.2, rad * 0.042);
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.arc(0, 0, rad, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Center bright waypoint dot or chevron in cockpit
-    if (isNext && r > 18) {
+    if (active && rad > 18) {
       if (state.cameraMode === 'cockpit') {
-        const ch = r * 0.28;
-        const bob = Math.sin(state.time * 4.2) * (r * 0.05);
+        const span = rad * 0.28;
+        const bob = Math.sin(state.time * 4.2) * rad * 0.05;
         ctx.strokeStyle = 'rgba(255, 246, 192, 0.94)';
-        ctx.lineWidth = Math.max(2.2, r * 0.07);
+        ctx.lineWidth = Math.max(2.2, rad * 0.07);
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(-ch, -ch * 0.26 + bob);
-        ctx.lineTo(0, ch * 0.4 + bob);
-        ctx.lineTo(ch, -ch * 0.26 + bob);
+        ctx.moveTo(-span, -span * 0.26 + bob);
+        ctx.lineTo(0, span * 0.4 + bob);
+        ctx.lineTo(span, -span * 0.26 + bob);
         ctx.stroke();
       } else {
         ctx.fillStyle = '#fff5b8';
         ctx.beginPath();
-        ctx.arc(0, 0, Math.max(3, r * 0.14), 0, Math.PI * 2);
+        ctx.arc(0, 0, Math.max(3, rad * 0.14), 0, Math.PI * 2);
         ctx.fill();
       }
     }
-
     ctx.restore();
   }
 }
 
-function drawRunwayBeacons(ctx, cam, state) {
-  const pulse = 0.68 + 0.32 * Math.sin(state.time * 4.5);
-  for (let ri = 0; ri < state.world.runwayLightsByRoute.length; ri++) {
-    const lights = state.world.runwayLightsByRoute[ri];
-    for (let i = 0; i < lights.length; i++) {
-      const pt = lights[i];
-      const cp = worldToCam(cam, pt);
+function paintBeaconsShadowAndEffects(ctx, cam, state, tetherPairs) {
+  // Balloon rigging cables
+  ctx.strokeStyle = 'rgba(72, 54, 44, 0.55)';
+  ctx.lineWidth = 1.1;
+  for (const pair of tetherPairs) {
+    for (const [vA, vB] of pair) {
+      const sA = projectWorldPoint(cam, vA);
+      const sB = projectWorldPoint(cam, vB);
+      if (!sA || !sB) continue;
+      ctx.beginPath();
+      ctx.moveTo(sA.x, sA.y);
+      ctx.lineTo(sB.x, sB.y);
+      ctx.stroke();
+    }
+  }
+
+  // Pulsing runway edge lamps
+  const blink = 0.68 + 0.32 * Math.sin(state.time * 4.5);
+  for (const lightSet of state.world.runwayLightsByRoute) {
+    for (let i = 0; i < lightSet.length; i++) {
+      const cp = worldToCam(cam, lightSet[i]);
       if (cp.z <= cam.near + 5 || cp.z > 2500) continue;
       const sp = projectCamPoint(cam, cp);
-      const r = clamp(1050 / cp.z, 1.4, 5.2);
-      const isThreshold = i < 2 || i >= lights.length - 2;
-      ctx.fillStyle = isThreshold
-        ? `rgba(110, 245, 160, ${(0.85 * pulse).toFixed(2)})`
-        : `rgba(255, 218, 128, ${(0.78 * pulse).toFixed(2)})`;
+      const endLight = i < 2 || i >= lightSet.length - 2;
+      ctx.fillStyle = endLight
+        ? `rgba(110, 245, 160, ${(0.85 * blink).toFixed(2)})`
+        : `rgba(255, 218, 128, ${(0.78 * blink).toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+      ctx.arc(sp.x, sp.y, clamp(1050 / cp.z, 1.4, 5.2), 0, Math.PI * 2);
       ctx.fill();
     }
   }
-}
 
-function drawGroundShadow(ctx, cam, state) {
-  const p = state.plane;
-  const gy = Math.max(WATER_Y, sampleTerrainY(p.x, p.z, state.leg));
-  const agl = p.y - gy;
-  if (agl < 0 || agl > 260) return;
-
-  const alpha = clamp(0.38 * (1 - agl / 260), 0.04, 0.38);
-  const spread = 1 + agl * 0.011;
-  const basis = basisFromEuler(p.yaw, 0, 0);
-  const offsets = [
-    { x: 0, z: 9.0 * spread },
-    { x: 13.5 * spread, z: 1.2 },
-    { x: 0, z: -9.0 * spread },
-    { x: -13.5 * spread, z: 1.2 },
-  ];
-  const pts = [];
-  for (const o of offsets) {
-    const wp = {
-      x: p.x + basis.right.x * o.x + basis.forward.x * o.z,
-      y: gy + 1.1,
-      z: p.z + basis.right.z * o.x + basis.forward.z * o.z,
-    };
-    const sp = projectWorldPoint(cam, wp);
-    if (!sp) return;
-    pts.push(sp);
+  // Soft ground shadow projected directly beneath DP-27
+  const craft = state.plane;
+  const gndY = Math.max(WATER_Y, sampleTerrainY(craft.x, craft.z, state.leg));
+  const agl = craft.y - gndY;
+  if (agl >= 0 && agl <= 260) {
+    const spread = 1 + agl * 0.011;
+    const flatBasis = basisFromEuler(craft.yaw, 0, 0);
+    const footprint = [
+      [0, 9.0 * spread],
+      [13.5 * spread, 1.2],
+      [0, -9.0 * spread],
+      [-13.5 * spread, 1.2],
+    ].map(([rx, rz]) =>
+      projectWorldPoint(cam, {
+        x: craft.x + flatBasis.right.x * rx + flatBasis.forward.x * rz,
+        y: gndY + 1.1,
+        z: craft.z + flatBasis.right.z * rx + flatBasis.forward.z * rz,
+      })
+    );
+    if (footprint.every(Boolean)) {
+      ctx.fillStyle = `rgba(20, 24, 38, ${clamp(0.38 * (1 - agl / 260), 0.04, 0.38).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(footprint[0].x, footprint[0].y);
+      for (let i = 1; i < footprint.length; i++) ctx.lineTo(footprint[i].x, footprint[i].y);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
-  ctx.fillStyle = `rgba(20, 24, 38, ${alpha.toFixed(3)})`;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-  ctx.closePath();
-  ctx.fill();
+
+  // Wingtip vapor ribbons
+  for (const ribbon of [state.trails.left, state.trails.right]) {
+    if (ribbon.length < 2) continue;
+    ctx.beginPath();
+    let penDown = false;
+    for (const pt of ribbon) {
+      const sp = projectWorldPoint(cam, pt);
+      if (!sp) continue;
+      if (!penDown) {
+        ctx.moveTo(sp.x, sp.y);
+        penDown = true;
+      } else {
+        ctx.lineTo(sp.x, sp.y);
+      }
+    }
+    if (penDown) {
+      ctx.strokeStyle = 'rgba(255, 246, 232, 0.24)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+  }
+
+  // Airflow speed lines & burst particles
+  if (craft.speed > 36 && state.mode === 'playing') {
+    ctx.strokeStyle = `rgba(255, 244, 224, ${clamp((craft.speed - 36) / 30, 0, 0.26).toFixed(3)})`;
+    ctx.lineWidth = 1.25;
+    for (const ws of state.windStreaks) {
+      const a = projectCamPoint(cam, { x: ws.ox, y: ws.oy, z: ws.oz });
+      const b = projectCamPoint(cam, { x: ws.ox, y: ws.oy, z: ws.oz + ws.len });
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+  }
+  for (const p of state.particles) {
+    const cp = worldToCam(cam, p);
+    if (cp.z <= cam.near) continue;
+    const sp = projectCamPoint(cam, cp);
+    ctx.fillStyle = rgbToCss(p.color[0], p.color[1], p.color[2], clamp(p.life, 0, 1));
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, clamp((p.size * cam.focal) / cp.z, 1.5, 16) * p.life, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-function drawPropBlur(ctx, cam, planeInfo) {
-  const pc = worldToCam(cam, planeInfo.propCenter);
-  if (pc.z > cam.near + 1) {
+function paintPropDiscAndDecals(ctx, cam, craftData, state, phase) {
+  if (phase === 'prop') {
+    const pc = worldToCam(cam, craftData.propCenter);
+    if (pc.z <= cam.near + 1) return;
     const sp = projectCamPoint(cam, pc);
-    const pr = clamp((4.1 * cam.focal) / pc.z, 10, 112);
-    const grad = ctx.createRadialGradient(sp.x, sp.y, pr * 0.12, sp.x, sp.y, pr);
-    grad.addColorStop(0.0, 'rgba(255, 224, 152, 0.08)');
-    grad.addColorStop(0.62, 'rgba(250, 234, 206, 0.22)');
-    grad.addColorStop(0.9, 'rgba(255, 238, 188, 0.44)');
-    grad.addColorStop(1.0, 'rgba(255, 238, 188, 0.0)');
-    ctx.fillStyle = grad;
+    const rad = clamp((4.1 * cam.focal) / pc.z, 10, 112);
+    const disc = ctx.createRadialGradient(sp.x, sp.y, rad * 0.12, sp.x, sp.y, rad);
+    disc.addColorStop(0.0, 'rgba(255, 224, 152, 0.08)');
+    disc.addColorStop(0.62, 'rgba(250, 234, 206, 0.22)');
+    disc.addColorStop(0.9, 'rgba(255, 238, 188, 0.44)');
+    disc.addColorStop(1.0, 'rgba(255, 238, 188, 0.0)');
+    ctx.fillStyle = disc;
     ctx.beginPath();
-    ctx.arc(sp.x, sp.y, pr, 0, Math.PI * 2);
+    ctx.arc(sp.x, sp.y, rad, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.strokeStyle = 'rgba(255, 242, 204, 0.52)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(sp.x, sp.y, pr * 0.92, 0, Math.PI * 2);
+    ctx.arc(sp.x, sp.y, rad * 0.92, 0, Math.PI * 2);
     ctx.stroke();
+    return;
   }
-}
 
-function drawAircraftMarkings(ctx, cam, planeInfo, state) {
-  // Crisp tail registration mark "DP-27"
-  const tc = worldToCam(cam, planeInfo.tailLeft);
-  if (tc.z > cam.near + 2 && tc.z < 65) {
-    const sp = projectCamPoint(cam, tc);
-    const fs = clamp(Math.round((0.58 * cam.focal) / tc.z), 9, 17);
+  // Tail "DP-27" & fuselage side "04" markings
+  const tailCam = worldToCam(cam, craftData.tailLeft);
+  if (tailCam.z > cam.near + 2 && tailCam.z < 65) {
+    const sp = projectCamPoint(cam, tailCam);
     ctx.save();
     ctx.translate(sp.x, sp.y);
     ctx.rotate(-state.plane.roll * 0.35);
-    ctx.font = `700 ${fs}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+    ctx.font = `700 ${clamp(Math.round((0.58 * cam.focal) / tailCam.z), 9, 17)}px "Liberation Sans", "DejaVu Sans", sans-serif`;
     ctx.fillStyle = 'rgba(42, 34, 38, 0.88)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('DP-27', 0, 0);
     ctx.restore();
   }
-
-  // Subtle coral registration number "04" on fuselage side
-  const fc = worldToCam(cam, planeInfo.fuseSide);
-  if (fc.z > cam.near + 2 && fc.z < 55) {
-    const sp = projectCamPoint(cam, fc);
-    const fs = clamp(Math.round((0.64 * cam.focal) / fc.z), 9, 18);
+  const sideCam = worldToCam(cam, craftData.fuseSide);
+  if (sideCam.z > cam.near + 2 && sideCam.z < 55) {
+    const sp = projectCamPoint(cam, sideCam);
     ctx.save();
     ctx.translate(sp.x, sp.y);
     ctx.rotate(-state.plane.roll * 0.42 - 0.14);
-    ctx.font = `700 ${fs}px "Liberation Mono", "DejaVu Sans Mono", monospace`;
+    ctx.font = `700 ${clamp(Math.round((0.64 * cam.focal) / sideCam.z), 9, 18)}px "Liberation Mono", "DejaVu Sans Mono", monospace`;
     ctx.fillStyle = 'rgba(186, 52, 42, 0.85)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -705,92 +667,38 @@ function drawAircraftMarkings(ctx, cam, planeInfo, state) {
   }
 }
 
-function drawWingTrailsAndWind(ctx, cam, state) {
-  for (const trail of [state.trails.left, state.trails.right]) {
-    if (trail.length < 2) continue;
-    ctx.beginPath();
-    let started = false;
-    for (let i = 0; i < trail.length; i++) {
-      const sp = projectWorldPoint(cam, trail[i]);
-      if (!sp) continue;
-      if (!started) {
-        ctx.moveTo(sp.x, sp.y);
-        started = true;
-      } else {
-        ctx.lineTo(sp.x, sp.y);
-      }
-    }
-    if (started) {
-      ctx.strokeStyle = 'rgba(255, 246, 232, 0.24)';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-    }
-  }
+// Sculpted live-animated dual-horn cockpit control yoke (rotates with bank & pulls/pushes with pitch)
+function paintAnimatedYoke(ctx, state, width, panelLipY) {
+  const craft = state.plane;
+  const steerAngle = clamp(craft.roll * 1.15, -1.02, 1.02);
+  const pullOffset = clamp(craft.pitch * 36, -18, 22);
+  const pullScale = 1 + clamp(craft.pitch * 0.14, -0.07, 0.08);
+  const engineHum = Math.sin(state.time * 32) * 0.6;
 
-  if (state.plane.speed > 36 && state.mode === 'playing') {
-    const alpha = clamp((state.plane.speed - 36) / 30, 0, 0.26);
-    ctx.strokeStyle = `rgba(255, 244, 224, ${alpha.toFixed(3)})`;
-    ctx.lineWidth = 1.25;
-    for (const ws of state.windStreaks) {
-      const p0 = projectCamPoint(cam, { x: ws.ox, y: ws.oy, z: ws.oz });
-      const p1 = projectCamPoint(cam, { x: ws.ox, y: ws.oy, z: ws.oz + ws.len });
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-    }
-  }
-
-  for (const pt of state.particles) {
-    const cp = worldToCam(cam, pt);
-    if (cp.z <= cam.near) continue;
-    const sp = projectCamPoint(cam, cp);
-    const r = clamp((pt.size * cam.focal) / cp.z, 1.5, 16) * pt.life;
-    ctx.fillStyle = rgbToCss(pt.color[0], pt.color[1], pt.color[2], clamp(pt.life, 0, 1));
-    ctx.beginPath();
-    ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-// Sculpted Blender-style First-Person Aviation Control Yoke (kemudi / setir pesawat)
-// Moves live with bank (p.roll) and pitch (p.pitch) input!
-function drawCockpitYoke(ctx, state, width, dashTop) {
-  const p = state.plane;
-  // Smooth yoke rotation with bank angle (up to +/- 58 deg) & pitch pull/push displacement
-  const bankAngle = clamp(p.roll * 1.15, -1.02, 1.02);
-  const pitchShiftY = clamp(p.pitch * 36, -18, 22);
-  const pitchScale = 1 + clamp(p.pitch * 0.14, -0.07, 0.08);
-  const vibY = Math.sin(state.time * 32) * 0.6;
-
-  // Mount yoke cleanly in lower-center foreground, clearly visible above bottom console without blocking runway center
-  const baseX = width * 0.5;
-  const columnEntryY = dashTop + 26;
-  const hubX = baseX;
-  const hubY = dashTop - 4 + pitchShiftY + vibY;
+  const midX = width * 0.5;
+  const bootY = panelLipY + 26;
+  const bossY = panelLipY - 4 + pullOffset + engineHum;
 
   ctx.save();
 
-  // 1. Rubber accordion dust boot where control column emerges from instrument console
+  // Rubber bellows boot at steering column entry
   ctx.fillStyle = '#0d1017';
   ctx.beginPath();
-  ctx.ellipse(baseX, columnEntryY, 34, 15, 0, 0, Math.PI * 2);
+  ctx.ellipse(midX, bootY, 34, 15, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = 'rgba(130, 146, 174, 0.25)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-
-  // Concentric rubber boot ribs
-  for (let i = 0; i < 3; i++) {
+  for (let rib = 0; rib < 3; rib++) {
     ctx.strokeStyle = 'rgba(68, 78, 96, 0.55)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.ellipse(baseX, columnEntryY - i * 3.5, 28 - i * 4, 10 - i * 1.4, 0, Math.PI, Math.PI * 2);
+    ctx.ellipse(midX, bootY - rib * 3.5, 28 - rib * 4, 10 - rib * 1.4, 0, Math.PI, Math.PI * 2);
     ctx.stroke();
   }
 
-  // 2. Telescoping brushed chrome/steel control shaft connecting console boot to yoke hub
-  const shaftGrad = ctx.createLinearGradient(baseX - 14, 0, baseX + 14, 0);
+  // Brushed metallic control column shaft
+  const shaftGrad = ctx.createLinearGradient(midX - 14, 0, midX + 14, 0);
   shaftGrad.addColorStop(0.0, '#1e2430');
   shaftGrad.addColorStop(0.32, '#5c677d');
   shaftGrad.addColorStop(0.55, '#8c98b0');
@@ -798,34 +706,26 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
   shaftGrad.addColorStop(1.0, '#141822');
   ctx.fillStyle = shaftGrad;
   ctx.beginPath();
-  ctx.moveTo(baseX - 13, columnEntryY + 2);
-  ctx.lineTo(baseX - 11, hubY + 12);
-  ctx.lineTo(baseX + 11, hubY + 12);
-  ctx.lineTo(baseX + 13, columnEntryY + 2);
+  ctx.moveTo(midX - 13, bootY + 2);
+  ctx.lineTo(midX - 11, bossY + 12);
+  ctx.lineTo(midX + 11, bossY + 12);
+  ctx.lineTo(midX + 13, bootY + 2);
   ctx.closePath();
   ctx.fill();
 
-  // Soft cast shadow on dashboard behind the yoke
+  // Ambient occlusion shadow cast on glareshield
   ctx.fillStyle = 'rgba(6, 9, 16, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(hubX, hubY + 24, 148 * pitchScale, 26 * pitchScale, 0, 0, Math.PI * 2);
+  ctx.ellipse(midX, bossY + 24, 148 * pullScale, 26 * pullScale, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 3. Rotating dual ram's-horn yoke assembly
-  ctx.translate(hubX, hubY);
-  ctx.rotate(bankAngle);
-  ctx.scale(pitchScale, pitchScale);
+  // Rotate & scale ram's-horn yoke assembly with live pilot control inputs
+  ctx.translate(midX, bossY);
+  ctx.rotate(steerAngle);
+  ctx.scale(pullScale, pullScale);
 
-  // Outer drop shadow for 3D sculptural depth
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = 16;
-  ctx.shadowOffsetY = 8;
-
-  // Classic ergonomic M-shaped / U-shaped aviation control yoke silhouette (smooth Bezier curves)
-  const drawYokePath = () => {
+  const traceHornProfile = () => {
     ctx.beginPath();
-    // Bottom center hub bridge sweeping out to right ergonomic horn
     ctx.moveTo(-26, 22);
     ctx.lineTo(26, 22);
     ctx.bezierCurveTo(68, 22, 118, 20, 142, 4);
@@ -833,9 +733,7 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
     ctx.bezierCurveTo(162, -106, 146, -112, 134, -102);
     ctx.bezierCurveTo(124, -92, 128, -56, 120, -32);
     ctx.bezierCurveTo(112, -10, 74, -6, 32, -8);
-    // Center crown dipping gently over hub
     ctx.bezierCurveTo(14, -14, -14, -14, -32, -8);
-    // Sweeping out to left ergonomic horn
     ctx.bezierCurveTo(-74, -6, -112, -10, -120, -32);
     ctx.bezierCurveTo(-128, -56, -124, -92, -134, -102);
     ctx.bezierCurveTo(-146, -112, -162, -106, -166, -86);
@@ -844,49 +742,47 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
     ctx.closePath();
   };
 
-  // Sculpted matte-graphite molded yoke body with top sunlight highlight
-  const yokeBodyGrad = ctx.createLinearGradient(0, -108, 0, 26);
-  yokeBodyGrad.addColorStop(0.0, '#444d5e');
-  yokeBodyGrad.addColorStop(0.28, '#2b3240');
-  yokeBodyGrad.addColorStop(0.68, '#1b202a');
-  yokeBodyGrad.addColorStop(1.0, '#10141c');
-  drawYokePath();
-  ctx.fillStyle = yokeBodyGrad;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 8;
+  const bodyGrad = ctx.createLinearGradient(0, -108, 0, 26);
+  bodyGrad.addColorStop(0.0, '#444d5e');
+  bodyGrad.addColorStop(0.28, '#2b3240');
+  bodyGrad.addColorStop(0.68, '#1b202a');
+  bodyGrad.addColorStop(1.0, '#10141c');
+  traceHornProfile();
+  ctx.fillStyle = bodyGrad;
   ctx.fill();
   ctx.restore();
 
-  // Warm dawn rim light catching the upper bevel of the yoke horns
-  drawYokePath();
+  traceHornProfile();
   ctx.strokeStyle = 'rgba(255, 214, 172, 0.34)';
   ctx.lineWidth = 2.0;
   ctx.stroke();
 
-  // Molded leather grip wraps + horizontal finger ridges on left & right horns
-  for (const s of [-1, 1]) {
-    ctx.save();
+  // Molded leather handgrips with tactile finger ribs
+  for (const sgn of [-1, 1]) {
     ctx.fillStyle = '#161a24';
     ctx.beginPath();
-    ctx.ellipse(s * 146, -54, 18, 44, s * 0.14, 0, Math.PI * 2);
+    ctx.ellipse(sgn * 146, -54, 18, 44, sgn * 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = 'rgba(130, 148, 178, 0.28)';
     ctx.lineWidth = 1.4;
     ctx.stroke();
-
-    // Ribbed tactile grip grooves
     ctx.strokeStyle = 'rgba(255, 228, 198, 0.14)';
     ctx.lineWidth = 1.5;
-    for (let g = -3; g <= 3; g++) {
-      const gy = -54 + g * 10;
-      const gx = s * (146 + g * 1.2);
+    for (let k = -3; k <= 3; k++) {
+      const gy = -54 + k * 10;
+      const gx = sgn * (146 + k * 1.2);
       ctx.beginPath();
       ctx.moveTo(gx - 11, gy);
       ctx.lineTo(gx + 11, gy);
       ctx.stroke();
     }
-    ctx.restore();
   }
 
-  // Left horn: red push-to-talk (PTT) radio button + silver trim rocker switch
+  // Left horn red PTT button & right horn trim rocker
   ctx.fillStyle = '#e04e3d';
   ctx.beginPath();
   ctx.arc(-144, -92, 6.2, 0, Math.PI * 2);
@@ -895,7 +791,6 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Right horn: subtle metallic autopilot/map toggle cap
   ctx.fillStyle = '#3c4658';
   ctx.beginPath();
   ctx.roundRect(136, -98, 14, 11, 3);
@@ -904,12 +799,12 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Center brushed-metal boss hub + golden DAWNPOST crest medallion
-  const bossGrad = ctx.createRadialGradient(-6, -4, 4, 0, 5, 34);
-  bossGrad.addColorStop(0.0, '#4a556a');
-  bossGrad.addColorStop(0.55, '#222836');
-  bossGrad.addColorStop(1.0, '#121620');
-  ctx.fillStyle = bossGrad;
+  // Center brushed metallic boss & engraved "DP-27" medallion
+  const hubGrad = ctx.createRadialGradient(-6, -4, 4, 0, 5, 34);
+  hubGrad.addColorStop(0.0, '#4a556a');
+  hubGrad.addColorStop(0.55, '#222836');
+  hubGrad.addColorStop(1.0, '#121620');
+  ctx.fillStyle = hubGrad;
   ctx.beginPath();
   ctx.roundRect(-34, -14, 68, 38, 12);
   ctx.fill();
@@ -917,7 +812,6 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Recessed black nameplate inside boss
   ctx.fillStyle = '#0d111a';
   ctx.beginPath();
   ctx.roundRect(-24, -6, 48, 22, 6);
@@ -926,7 +820,6 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
   ctx.lineWidth = 1.1;
   ctx.stroke();
 
-  // Crisp gold "DP-27" engraving on yoke center hub
   ctx.fillStyle = '#f8cb58';
   ctx.font = '700 10px "Liberation Mono", "DejaVu Sans Mono", monospace';
   ctx.textAlign = 'center';
@@ -936,35 +829,33 @@ function drawCockpitYoke(ctx, state, width, dashTop) {
   ctx.restore();
 }
 
-// First-person cockpit interior: sculpted coral cowling, translucent spinning prop,
-// riveted canopy A-pillars, overhead wing brow, live wet compass, backlit annunciator sub-panel,
-// AND prominent live-animated aviation control yoke!
-function drawCockpitOverlay(ctx, state, width, height) {
-  const p = state.plane;
-  const swayX = -p.roll * 20;
-  const swayY = p.pitch * 14 + Math.sin(state.time * 24) * 0.7;
-  const dashTop = height - 134;
+// First-person cockpit interior framing (canopy pillars, wet compass, cowling, prop, annunciators & control yoke)
+function paintCockpitCabin(ctx, state, width, height) {
+  const craft = state.plane;
+  const shiftX = -craft.roll * 20;
+  const shiftY = craft.pitch * 14 + Math.sin(state.time * 24) * 0.7;
+  const lipY = height - 134;
 
   ctx.save();
-  ctx.translate(swayX, swayY);
+  ctx.translate(shiftX, shiftY);
 
-  // 1. Translucent sunlit spinning propeller disc & blades outside front windshield
+  // Translucent spinning propeller blur outside front windshield
   const propX = width * 0.5;
-  const propY = dashTop - 44;
+  const propY = lipY - 44;
   const propR = 178;
-  const pGrad = ctx.createRadialGradient(propX, propY, 14, propX, propY, propR);
-  pGrad.addColorStop(0.0, 'rgba(255, 224, 152, 0.04)');
-  pGrad.addColorStop(0.68, 'rgba(255, 232, 186, 0.12)');
-  pGrad.addColorStop(0.92, 'rgba(255, 240, 200, 0.25)');
-  pGrad.addColorStop(1.0, 'rgba(255, 240, 200, 0.0)');
-  ctx.fillStyle = pGrad;
+  const blur = ctx.createRadialGradient(propX, propY, 14, propX, propY, propR);
+  blur.addColorStop(0.0, 'rgba(255, 224, 152, 0.04)');
+  blur.addColorStop(0.68, 'rgba(255, 232, 186, 0.12)');
+  blur.addColorStop(0.92, 'rgba(255, 240, 200, 0.25)');
+  blur.addColorStop(1.0, 'rgba(255, 240, 200, 0.0)');
+  ctx.fillStyle = blur;
   ctx.beginPath();
   ctx.arc(propX, propY, propR, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
   ctx.translate(propX, propY);
-  ctx.rotate(p.propAngle);
+  ctx.rotate(craft.propAngle);
   ctx.fillStyle = 'rgba(48, 38, 38, 0.14)';
   ctx.fillRect(-9, -propR * 0.94, 18, propR * 1.88);
   ctx.rotate(Math.PI * 0.5);
@@ -972,51 +863,45 @@ function drawCockpitOverlay(ctx, state, width, height) {
   ctx.fillRect(-5, -propR * 0.88, 10, propR * 1.76);
   ctx.restore();
 
-  // 2. Sculpted sloping coral-red & cream engine cowling ahead of glareshield
-  const cowlGrad = ctx.createLinearGradient(0, dashTop - 92, 0, dashTop + 12);
-  cowlGrad.addColorStop(0.0, '#ee6d56');
-  cowlGrad.addColorStop(0.45, '#d45442');
-  cowlGrad.addColorStop(1.0, '#7c302a');
-  ctx.fillStyle = cowlGrad;
+  // Sloped coral & cream nose cowling
+  const hoodGrad = ctx.createLinearGradient(0, lipY - 92, 0, lipY + 12);
+  hoodGrad.addColorStop(0.0, '#ee6d56');
+  hoodGrad.addColorStop(0.45, '#d45442');
+  hoodGrad.addColorStop(1.0, '#7c302a');
+  ctx.fillStyle = hoodGrad;
   ctx.beginPath();
-  ctx.moveTo(width * 0.25, dashTop + 14);
-  ctx.lineTo(width * 0.37, dashTop - 58);
-  ctx.quadraticCurveTo(width * 0.5, dashTop - 86, width * 0.63, dashTop - 58);
-  ctx.lineTo(width * 0.75, dashTop + 14);
+  ctx.moveTo(width * 0.25, lipY + 14);
+  ctx.lineTo(width * 0.37, lipY - 58);
+  ctx.quadraticCurveTo(width * 0.5, lipY - 86, width * 0.63, lipY - 58);
+  ctx.lineTo(width * 0.75, lipY + 14);
   ctx.closePath();
   ctx.fill();
 
-  // Cream aluminum side cowling cheek panels
   ctx.fillStyle = '#efe2c8';
-  ctx.beginPath();
-  ctx.moveTo(width * 0.25, dashTop + 14);
-  ctx.lineTo(width * 0.37, dashTop - 58);
-  ctx.lineTo(width * 0.33, dashTop - 52);
-  ctx.lineTo(width * 0.18, dashTop + 14);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(width * 0.75, dashTop + 14);
-  ctx.lineTo(width * 0.63, dashTop - 58);
-  ctx.lineTo(width * 0.67, dashTop - 52);
-  ctx.lineTo(width * 0.82, dashTop + 14);
-  ctx.closePath();
-  ctx.fill();
-
-  // Center cowling hinge spine + rivet dots
+  for (const [x0, x1, x2, x3] of [
+    [0.25, 0.37, 0.33, 0.18],
+    [0.75, 0.63, 0.67, 0.82],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(width * x0, lipY + 14);
+    ctx.lineTo(width * x1, lipY - 58);
+    ctx.lineTo(width * x2, lipY - 52);
+    ctx.lineTo(width * x3, lipY + 14);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.strokeStyle = 'rgba(255, 224, 188, 0.52)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(width * 0.5, dashTop - 74);
-  ctx.lineTo(width * 0.5, dashTop + 2);
+  ctx.moveTo(width * 0.5, lipY - 74);
+  ctx.lineTo(width * 0.5, lipY + 2);
   ctx.stroke();
 
-  // Subtle windshield glass corner reflection sheen
-  const glint = ctx.createLinearGradient(120, 60, 420, 260);
-  glint.addColorStop(0, 'rgba(255, 240, 220, 0.08)');
-  glint.addColorStop(1, 'rgba(255, 240, 220, 0.0)');
-  ctx.fillStyle = glint;
+  // Subtle glass reflection
+  const sheen = ctx.createLinearGradient(120, 60, 420, 260);
+  sheen.addColorStop(0, 'rgba(255, 240, 220, 0.08)');
+  sheen.addColorStop(1, 'rgba(255, 240, 220, 0.0)');
+  ctx.fillStyle = sheen;
   ctx.beginPath();
   ctx.moveTo(116, 62);
   ctx.lineTo(310, 62);
@@ -1025,52 +910,48 @@ function drawCockpitOverlay(ctx, state, width, height) {
   ctx.closePath();
   ctx.fill();
 
-  // 3. Riveted dark steel canopy A-pillars & overhead cabin roof frame
-  const pillarGradL = ctx.createLinearGradient(0, 0, 148, 0);
-  pillarGradL.addColorStop(0, '#12161f');
-  pillarGradL.addColorStop(0.75, '#1f2634');
-  pillarGradL.addColorStop(1, '#2f384a');
-  ctx.fillStyle = pillarGradL;
+  // Riveted canopy A-pillars & roof brow
+  const leftPillar = ctx.createLinearGradient(0, 0, 148, 0);
+  leftPillar.addColorStop(0, '#12161f');
+  leftPillar.addColorStop(0.75, '#1f2634');
+  leftPillar.addColorStop(1, '#2f384a');
+  ctx.fillStyle = leftPillar;
   ctx.beginPath();
   ctx.moveTo(-140, -20);
   ctx.lineTo(146, -20);
-  ctx.lineTo(74, dashTop + 56);
-  ctx.lineTo(-140, dashTop + 56);
+  ctx.lineTo(74, lipY + 56);
+  ctx.lineTo(-140, lipY + 56);
   ctx.closePath();
   ctx.fill();
 
-  const pillarGradR = ctx.createLinearGradient(width - 148, 0, width, 0);
-  pillarGradR.addColorStop(0, '#2f384a');
-  pillarGradR.addColorStop(0.25, '#1f2634');
-  pillarGradR.addColorStop(1, '#12161f');
-  ctx.fillStyle = pillarGradR;
+  const rightPillar = ctx.createLinearGradient(width - 148, 0, width, 0);
+  rightPillar.addColorStop(0, '#2f384a');
+  rightPillar.addColorStop(0.25, '#1f2634');
+  rightPillar.addColorStop(1, '#12161f');
+  ctx.fillStyle = rightPillar;
   ctx.beginPath();
   ctx.moveTo(width + 140, -20);
   ctx.lineTo(width - 146, -20);
-  ctx.lineTo(width - 74, dashTop + 56);
-  ctx.lineTo(width + 140, dashTop + 56);
+  ctx.lineTo(width - 74, lipY + 56);
+  ctx.lineTo(width + 140, lipY + 56);
   ctx.closePath();
   ctx.fill();
 
-  // Metallic rivets along inner edges of left & right canopy pillars
   ctx.fillStyle = 'rgba(186, 200, 224, 0.32)';
-  for (let i = 0; i < 9; i++) {
-    const t = (i + 0.5) / 9;
-    const ly = lerp(74, dashTop + 10, t);
-    const lx = lerp(130, 82, t);
+  for (let r = 0; r < 9; r++) {
+    const t = (r + 0.5) / 9;
+    const ry = lerp(74, lipY + 10, t);
+    const rx = lerp(130, 82, t);
     ctx.beginPath();
-    ctx.arc(lx, ly, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(width - lx, ly, 2.2, 0, Math.PI * 2);
+    ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+    ctx.arc(width - rx, ry, 2.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Overhead canopy roof brow
   ctx.fillStyle = '#151a24';
   ctx.fillRect(-140, -20, width + 280, 78);
 
-  // Cream wing-root interior sun visors tucked neatly in upper corners
+  // Cream wing-root overhead visors
   ctx.fillStyle = '#e0d3bd';
   ctx.beginPath();
   ctx.moveTo(142, 56);
@@ -1078,7 +959,6 @@ function drawCockpitOverlay(ctx, state, width, height) {
   ctx.lineTo(130, 92);
   ctx.closePath();
   ctx.fill();
-
   ctx.beginPath();
   ctx.moveTo(width - 142, 56);
   ctx.lineTo(width - 270, 56);
@@ -1086,7 +966,7 @@ function drawCockpitOverlay(ctx, state, width, height) {
   ctx.closePath();
   ctx.fill();
 
-  // Center windshield vertical compass strut + wet magnetic compass housing
+  // Center compass post + illuminated heading drum
   ctx.fillStyle = '#1d2330';
   ctx.fillRect(width * 0.5 - 5, 42, 10, 90);
   ctx.fillStyle = '#121722';
@@ -1097,123 +977,109 @@ function drawCockpitOverlay(ctx, state, width, height) {
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  const hdg = ((Math.round((p.yaw * 180) / Math.PI) % 360) + 360) % 360;
+  const headingDeg = ((Math.round((craft.yaw * 180) / Math.PI) % 360) + 360) % 360;
   ctx.fillStyle = '#f8d278';
   ctx.font = '700 13px "Liberation Mono", "DejaVu Sans Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(hdg).padStart(3, '0') + '°', width * 0.5, 111);
+  ctx.fillText(`${String(headingDeg).padStart(3, '0')}°`, width * 0.5, 111);
 
-  // 4. Sculpted matte-charcoal glareshield + lit cockpit annunciator strip above HUD console
-  const glareGrad = ctx.createLinearGradient(0, dashTop - 20, 0, dashTop + 56);
-  glareGrad.addColorStop(0, '#272e3e');
-  glareGrad.addColorStop(0.26, '#181d28');
-  glareGrad.addColorStop(1, '#0f131b');
-  ctx.fillStyle = glareGrad;
+  // Matte-charcoal glareshield + lit cockpit annunciators
+  const dashGrad = ctx.createLinearGradient(0, lipY - 20, 0, lipY + 56);
+  dashGrad.addColorStop(0, '#272e3e');
+  dashGrad.addColorStop(0.26, '#181d28');
+  dashGrad.addColorStop(1, '#0f131b');
+  ctx.fillStyle = dashGrad;
   ctx.beginPath();
-  ctx.moveTo(-140, dashTop + 18);
-  ctx.lineTo(width * 0.2, dashTop - 18);
-  ctx.lineTo(width * 0.8, dashTop - 18);
-  ctx.lineTo(width + 140, dashTop + 18);
-  ctx.lineTo(width + 140, dashTop + 72);
-  ctx.lineTo(-140, dashTop + 72);
+  ctx.moveTo(-140, lipY + 18);
+  ctx.lineTo(width * 0.2, lipY - 18);
+  ctx.lineTo(width * 0.8, lipY - 18);
+  ctx.lineTo(width + 140, lipY + 18);
+  ctx.lineTo(width + 140, lipY + 72);
+  ctx.lineTo(-140, lipY + 72);
   ctx.closePath();
   ctx.fill();
 
-  // Warm sunlight rim catching glareshield crest
   ctx.strokeStyle = 'rgba(255, 222, 178, 0.34)';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.moveTo(width * 0.2, dashTop - 18);
-  ctx.lineTo(width * 0.8, dashTop - 18);
+  ctx.moveTo(width * 0.2, lipY - 18);
+  ctx.lineTo(width * 0.8, lipY - 18);
   ctx.stroke();
 
-  // Lit cockpit sub-panel switches & annunciator lamps flanking the control yoke!
-  const drawAnnunciator = (ax, ay, label, litColor) => {
+  const lamps = [
+    [-310, 'MASTER', '#48e67a'],
+    [-244, craft.flaps ? 'FLAPS DN' : 'FLAPS UP', craft.flaps ? '#f8c852' : '#7a8da8'],
+    [186, craft.ecoCruise ? 'ECO 62%' : 'CRUISE', craft.ecoCruise ? '#48e67a' : '#f8c852'],
+    [252, craft.stallWarning ? 'STALL!' : 'NAV OK', craft.stallWarning ? '#ff5a48' : '#48e67a'],
+  ];
+  for (const [dx, label, col] of lamps) {
+    const lx = width * 0.5 + dx;
+    const ly = lipY - 4;
     ctx.fillStyle = '#0c1018';
     ctx.beginPath();
-    ctx.roundRect(ax, ay, 58, 18, 4);
+    ctx.roundRect(lx, ly, 58, 18, 4);
     ctx.fill();
     ctx.strokeStyle = 'rgba(148, 168, 198, 0.25)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = litColor;
+    ctx.fillStyle = col;
     ctx.font = '700 8px "Liberation Mono", "DejaVu Sans Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, ax + 29, ay + 9.5);
-  };
-  // Left of yoke: backlit annunciators
-  drawAnnunciator(width * 0.5 - 310, dashTop - 4, 'MASTER', '#48e67a');
-  drawAnnunciator(width * 0.5 - 244, dashTop - 4, p.flaps ? 'FLAPS DN' : 'FLAPS UP', p.flaps ? '#f8c852' : '#7a8da8');
-  // Right of yoke: backlit annunciators + magneto key & toggle switches
-  drawAnnunciator(width * 0.5 + 186, dashTop - 4, p.ecoCruise ? 'ECO 62%' : 'CRUISE', p.ecoCruise ? '#48e67a' : '#f8c852');
-  drawAnnunciator(width * 0.5 + 252, dashTop - 4, p.stallWarning ? 'STALL!' : 'NAV OK', p.stallWarning ? '#ff5a48' : '#48e67a');
+    ctx.fillText(label, lx + 29, ly + 9.5);
+  }
 
   ctx.restore();
-
-  // 5. Draw the live-animated prominent Control Yoke in foreground (without excessive sway clipping)
-  drawCockpitYoke(ctx, state, width, dashTop);
+  paintAnimatedYoke(ctx, state, width, lipY);
 }
 
-// Main 3D world render entry point
+// Primary 3D scene entry point invoked each animation frame
 export function renderScene(ctx, state, width, height) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
   const cam = buildFrameCamera(state, width, height);
   const leg = state.leg;
+  const horizonY = paintDawnSky(ctx, cam, leg, width, height);
 
-  // 1. Dawn sky gradient + volumetric sun bloom
-  const horizonY = drawSkyAndSun(ctx, cam, leg, width, height);
-
-  // 2. Collect all 3D geometry
-  const drawList = [];
-
-  for (const c of state.world.clouds) {
-    collectDrawableTris(c.tris, cam, leg, { x: c.x, y: c.y, z: c.z }, drawList);
+  const renderQueue = [];
+  for (const cloud of state.world.clouds) {
+    projectAndShadeBatch(cloud.tris, cam, leg, { x: cloud.x, y: cloud.y, z: cloud.z }, renderQueue);
   }
-  collectDrawableTris(state.world.staticTris, cam, leg, null, drawList);
+  projectAndShadeBatch(state.world.staticTris, cam, leg, null, renderQueue);
 
-  const balloonData = buildBalloonTris(state.world, state.time);
-  collectDrawableTris(balloonData.tris, cam, leg, null, drawList);
+  const balloons = generateBalloonGeometry(state.world, state.time);
+  projectAndShadeBatch(balloons.facets, cam, leg, null, renderQueue);
 
-  let planeInfo = null;
-  const showExternalPlane =
-    state.cameraMode === 'chase' || state.mode === 'title' || state.mode === 'debrief';
-  if (showExternalPlane) {
-    planeInfo = buildAircraftWorldTris(state.plane, state.plane.propAngle, 1.95);
-    collectDrawableTris(planeInfo.tris, cam, leg, null, drawList);
+  const externalView = state.cameraMode === 'chase' || state.mode === 'title' || state.mode === 'debrief';
+  let craftData = null;
+  if (externalView) {
+    craftData = buildAircraftWorldTris(state.plane, state.plane.propAngle, 1.95);
+    projectAndShadeBatch(craftData.tris, cam, leg, null, renderQueue);
   }
 
-  // 3. Render world layers 0..4 with Blender-style smooth facet gradients
-  const worldOnly = drawList.filter((d) => d.layer < 6);
-  drawSortedTris(ctx, worldOnly);
-  drawBalloonRigs(ctx, cam, balloonData.rigs);
+  // World layers first (clouds -> peaks -> valley -> water/runways -> props)
+  rasterizeSortedQueue(ctx, renderQueue.filter((item) => item.layer < 6));
 
-  // Soft dawn atmospheric mist band hugging the valley horizon
-  const mistGrad = ctx.createLinearGradient(0, horizonY - 64, 0, horizonY + 48);
-  mistGrad.addColorStop(0.0, 'rgba(255, 202, 168, 0.0)');
-  mistGrad.addColorStop(0.5, 'rgba(248, 178, 166, 0.26)');
-  mistGrad.addColorStop(1.0, 'rgba(248, 178, 166, 0.0)');
-  ctx.fillStyle = mistGrad;
+  // Soft valley sunrise mist ribbon along horizon
+  const mist = ctx.createLinearGradient(0, horizonY - 64, 0, horizonY + 48);
+  mist.addColorStop(0.0, 'rgba(255, 202, 168, 0.0)');
+  mist.addColorStop(0.5, 'rgba(248, 178, 166, 0.26)');
+  mist.addColorStop(1.0, 'rgba(248, 178, 166, 0.0)');
+  ctx.fillStyle = mist;
   ctx.fillRect(0, Math.max(0, horizonY - 64), width, 112);
 
-  // 4. Runway beacons, ground contact shadow, golden ghost planes & dashed arcs, golden rings, trails
-  drawRunwayBeacons(ctx, cam, state);
-  drawGroundShadow(ctx, cam, state);
-  drawRouteGhostPreviews(ctx, cam, state);
-  drawGoldenRings(ctx, cam, state);
-  drawWingTrailsAndWind(ctx, cam, state);
+  paintBeaconsShadowAndEffects(ctx, cam, state, balloons.tetherPairs);
+  paintGhostRoutePreviews(ctx, cam, state);
+  paintGoldenRings(ctx, cam, state);
 
-  // 5. Player aircraft (layer 6) in chase/title/debrief OR first-person cockpit WITH control yoke
-  if (showExternalPlane && planeInfo) {
-    drawPropBlur(ctx, cam, planeInfo);
-    const planeOnly = drawList.filter((d) => d.layer >= 6);
-    drawSortedTris(ctx, planeOnly);
-    drawAircraftMarkings(ctx, cam, planeInfo, state);
+  if (externalView && craftData) {
+    paintPropDiscAndDecals(ctx, cam, craftData, state, 'prop');
+    rasterizeSortedQueue(ctx, renderQueue.filter((item) => item.layer >= 6));
+    paintPropDiscAndDecals(ctx, cam, craftData, state, 'decals');
   } else {
-    drawCockpitOverlay(ctx, state, width, height);
+    paintCockpitCabin(ctx, state, width, height);
   }
 
   if (state.ringFlash > 0) {

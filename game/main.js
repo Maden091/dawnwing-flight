@@ -1,230 +1,235 @@
-// Browser bootstrap for DAWNPOST v4: HiDPI antialiased 1280x720 canvas (devicePixelRatio cap 2),
-// keyboard & mouse flight controls, interactive Route Decision Card (press 1 or 2 or click),
-// cockpit yoke toggle (C), Web Audio unlock, and fixed-step requestAnimationFrame loop.
+// DAWNPOST v4 browser entrypoint: configures a 2x-capped HiDPI antialiased 1280x720 canvas,
+// maps keyboard & pointer inputs (including route choice keys 1/2, clickable route card,
+// and cockpit yoke toggle C), unlocks Web Audio, and drives the simulation loop.
 
 import { createGameState, resetLeg, selectRoute, stepGame, toggleCamera, renderFrame } from './engine.js';
 import { ROUTE_CARD_BOUNDS } from './hud.js';
 import { LEGS } from './world.js';
 import { createAudio } from './audio.js';
 
-const LOGICAL_W = 1280;
-const LOGICAL_H = 720;
+const VIEW_W = 1280;
+const VIEW_H = 720;
 
-const canvas = document.getElementById('game-canvas');
-const ctx = canvas.getContext('2d', { alpha: false });
-const state = createGameState(1, 'title');
-const audio = createAudio();
+const stageCanvas = document.getElementById('game-canvas');
+const drawCtx = stageCanvas.getContext('2d', { alpha: false });
+const simState = createGameState(1, 'title');
+const soundEngine = createAudio();
 
-// Expose clean hook for deterministic browser screenshot capture without affecting normal play
-window.__DAWNPOST__ = { state, resetLeg, selectRoute, stepGame, toggleCamera, render: () => renderFrame(ctx, state, LOGICAL_W, LOGICAL_H) };
+window.__DAWNPOST__ = {
+  state: simState,
+  resetLeg,
+  selectRoute,
+  stepGame,
+  toggleCamera,
+  render: () => renderFrame(drawCtx, simState, VIEW_W, VIEW_H),
+};
 
-function resizeCanvas() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(LOGICAL_W * dpr);
-  canvas.height = Math.round(LOGICAL_H * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+function syncHiDpiSurface() {
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  stageCanvas.width = Math.round(VIEW_W * scale);
+  stageCanvas.height = Math.round(VIEW_H * scale);
+  drawCtx.setTransform(scale, 0, 0, scale, 0, 0);
+  drawCtx.imageSmoothingEnabled = true;
+  drawCtx.imageSmoothingQuality = 'high';
 }
 
-resizeCanvas();
-window.addEventListener('resize', resizeCanvas);
+syncHiDpiSurface();
+window.addEventListener('resize', syncHiDpiSurface);
 
-function setKey(code, down) {
-  const inp = state.input;
-  if (code === 'KeyW' || code === 'ArrowUp') inp.pitchDown = down;
-  if (code === 'KeyS' || code === 'ArrowDown') inp.pitchUp = down;
-  if (code === 'KeyA' || code === 'ArrowLeft') inp.rollLeft = down;
-  if (code === 'KeyD' || code === 'ArrowRight') inp.rollRight = down;
-  if (code === 'KeyQ') inp.yawLeft = down;
-  if (code === 'KeyE') inp.yawRight = down;
-  if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyR') inp.throttleUp = down;
-  if (code === 'ControlLeft' || code === 'ControlRight' || code === 'KeyF') inp.throttleDown = down;
-  if (code === 'KeyB') inp.brakes = down;
+const FLIGHT_KEY_BINDINGS = {
+  KeyW: 'pitchDown',
+  ArrowUp: 'pitchDown',
+  KeyS: 'pitchUp',
+  ArrowDown: 'pitchUp',
+  KeyA: 'rollLeft',
+  ArrowLeft: 'rollLeft',
+  KeyD: 'rollRight',
+  ArrowRight: 'rollRight',
+  KeyQ: 'yawLeft',
+  KeyE: 'yawRight',
+  ShiftLeft: 'throttleUp',
+  ShiftRight: 'throttleUp',
+  KeyR: 'throttleUp',
+  ControlLeft: 'throttleDown',
+  ControlRight: 'throttleDown',
+  KeyF: 'throttleDown',
+  KeyB: 'brakes',
+};
+
+function applyHoldKey(code, pressed) {
+  const axis = FLIGHT_KEY_BINDINGS[code];
+  if (axis) simState.input[axis] = pressed;
 }
 
-window.addEventListener('keydown', (e) => {
-  audio.unlock();
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
-    e.preventDefault();
+window.addEventListener('keydown', (evt) => {
+  soundEngine.unlock();
+  if (evt.code === 'Space' || evt.code === 'Tab' || evt.code.startsWith('Arrow')) {
+    evt.preventDefault();
   }
 
-  if (e.code === 'Enter') {
-    if (state.mode === 'title') {
-      resetLeg(state, state.legIndex, 'playing');
+  if (evt.code === 'Enter') {
+    if (simState.mode === 'title' || simState.mode === 'crashed') {
+      resetLeg(simState, simState.legIndex, 'playing');
       return;
     }
-    if (state.mode === 'debrief') {
-      const nextIdx = (state.legIndex + 1) % LEGS.length;
-      resetLeg(state, nextIdx, 'playing');
-      return;
-    }
-    if (state.mode === 'crashed') {
-      resetLeg(state, state.legIndex, 'playing');
+    if (simState.mode === 'debrief') {
+      resetLeg(simState, (simState.legIndex + 1) % LEGS.length, 'playing');
       return;
     }
   }
 
-  if (e.code === 'Space') {
-    if (state.mode === 'debrief' || state.mode === 'crashed' || state.mode === 'paused') {
-      resetLeg(state, state.legIndex, 'playing');
-      return;
-    }
-  }
-
-  if (state.mode === 'title') {
-    if (e.code === 'Digit1') resetLeg(state, 0, 'title');
-    if (e.code === 'Digit2') resetLeg(state, 1, 'title');
-    if (e.code === 'Digit3') resetLeg(state, 2, 'title');
+  if (evt.code === 'Space' && (simState.mode === 'debrief' || simState.mode === 'crashed' || simState.mode === 'paused')) {
+    resetLeg(simState, simState.legIndex, 'playing');
     return;
   }
 
-  // Interactive route choice while flying: press 1 (Kelda Strip +6L safe) or 2 (The Light +9L risky)
-  if (state.mode === 'playing' && !e.repeat) {
-    if (e.code === 'Digit1') {
-      selectRoute(state, 0);
+  if (simState.mode === 'title') {
+    if (evt.code === 'Digit1') resetLeg(simState, 0, 'title');
+    if (evt.code === 'Digit2') resetLeg(simState, 1, 'title');
+    if (evt.code === 'Digit3') resetLeg(simState, 2, 'title');
+    return;
+  }
+
+  if (simState.mode === 'playing' && !evt.repeat) {
+    if (evt.code === 'Digit1') {
+      selectRoute(simState, 0);
       return;
     }
-    if (e.code === 'Digit2') {
-      selectRoute(state, 1);
+    if (evt.code === 'Digit2') {
+      selectRoute(simState, 1);
       return;
     }
-    if (e.code === 'Tab') {
-      state.routeDecisionOpen = !state.routeDecisionOpen;
+    if (evt.code === 'Tab') {
+      simState.routeDecisionOpen = !simState.routeDecisionOpen;
       return;
     }
   }
 
-  if (e.code === 'KeyC' && !e.repeat) {
-    toggleCamera(state);
+  if (evt.code === 'KeyC' && !evt.repeat) {
+    toggleCamera(simState);
     return;
   }
 
-  if (e.code === 'KeyG' && !e.repeat && state.mode === 'playing') {
-    state.plane.flaps = !state.plane.flaps;
-    state.bannerText = state.plane.flaps ? 'LANDING FLAPS DEPLOYED' : 'FLAPS RETRACTED';
-    state.bannerTimer = 1.5;
+  if (evt.code === 'KeyG' && !evt.repeat && simState.mode === 'playing') {
+    simState.plane.flaps = !simState.plane.flaps;
+    simState.bannerText = simState.plane.flaps ? 'LANDING FLAPS DEPLOYED' : 'FLAPS RETRACTED';
+    simState.bannerTimer = 1.5;
     return;
   }
 
-  if (e.code === 'KeyP' && !e.repeat && (state.mode === 'playing' || state.mode === 'paused')) {
-    state.mode = state.mode === 'playing' ? 'paused' : 'playing';
+  if (evt.code === 'KeyP' && !evt.repeat && (simState.mode === 'playing' || simState.mode === 'paused')) {
+    simState.mode = simState.mode === 'playing' ? 'paused' : 'playing';
     return;
   }
 
-  if (e.code === 'KeyM' && !e.repeat) {
-    const muted = audio.toggleMute();
-    state.bannerText = muted ? 'AUDIO MUTED' : 'AUDIO ENABLED';
-    state.bannerTimer = 1.2;
+  if (evt.code === 'KeyM' && !evt.repeat) {
+    const isMuted = soundEngine.toggleMute();
+    simState.bannerText = isMuted ? 'AUDIO MUTED' : 'AUDIO ENABLED';
+    simState.bannerTimer = 1.2;
     return;
   }
 
-  setKey(e.code, true);
+  applyHoldKey(evt.code, true);
 });
 
-window.addEventListener('keyup', (e) => {
-  setKey(e.code, false);
-});
+window.addEventListener('keyup', (evt) => applyHoldKey(evt.code, false));
 
-function canvasCoords(e) {
-  const rect = canvas.getBoundingClientRect();
+function pointerToLogical(evt) {
+  const box = stageCanvas.getBoundingClientRect();
   return {
-    x: ((e.clientX - rect.left) / rect.width) * LOGICAL_W,
-    y: ((e.clientY - rect.top) / rect.height) * LOGICAL_H,
+    x: ((evt.clientX - box.left) / box.width) * VIEW_W,
+    y: ((evt.clientY - box.top) / box.height) * VIEW_H,
   };
 }
 
-let draggingYoke = false;
+let yokeDragActive = false;
 
-canvas.addEventListener('pointerdown', (e) => {
-  audio.unlock();
-  const pt = canvasCoords(e);
+stageCanvas.addEventListener('pointerdown', (evt) => {
+  soundEngine.unlock();
+  const pos = pointerToLogical(evt);
 
-  // Top-right pause button click
-  if (pt.y >= 12 && pt.y <= 58 && pt.x >= LOGICAL_W - 60 && (state.mode === 'playing' || state.mode === 'paused')) {
-    state.mode = state.mode === 'playing' ? 'paused' : 'playing';
+  // Top-right pause icon
+  if (pos.y >= 12 && pos.y <= 58 && pos.x >= VIEW_W - 60 && (simState.mode === 'playing' || simState.mode === 'paused')) {
+    simState.mode = simState.mode === 'playing' ? 'paused' : 'playing';
     return;
   }
 
-  if (state.mode === 'title') {
-    const chipY = 82 + 142;
-    if (pt.y >= chipY && pt.y <= chipY + 30) {
+  if (simState.mode === 'title') {
+    const rowTop = 224;
+    if (pos.y >= rowTop && pos.y <= rowTop + 30) {
       const chipW = 158;
-      const chipGap = 12;
-      const startX = LOGICAL_W * 0.5 - (chipW * 3 + chipGap * 2) * 0.5;
+      const gap = 12;
+      const startX = VIEW_W * 0.5 - (chipW * 3 + gap * 2) * 0.5;
       for (let i = 0; i < LEGS.length; i++) {
-        const x = startX + i * (chipW + chipGap);
-        if (pt.x >= x && pt.x <= x + chipW) {
-          resetLeg(state, i, 'title');
+        const cx = startX + i * (chipW + gap);
+        if (pos.x >= cx && pos.x <= cx + chipW) {
+          resetLeg(simState, i, 'title');
           return;
         }
       }
     }
-    resetLeg(state, state.legIndex, 'playing');
+    resetLeg(simState, simState.legIndex, 'playing');
     return;
   }
 
-  if (state.mode === 'debrief') {
-    if (pt.x < LOGICAL_W * 0.5 + 16) {
-      resetLeg(state, (state.legIndex + 1) % LEGS.length, 'playing');
-    } else {
-      resetLeg(state, state.legIndex, 'playing');
-    }
+  if (simState.mode === 'debrief') {
+    const nextLeg = pos.x < VIEW_W * 0.5 + 16 ? (simState.legIndex + 1) % LEGS.length : simState.legIndex;
+    resetLeg(simState, nextLeg, 'playing');
     return;
   }
 
-  if (state.mode === 'crashed') {
-    resetLeg(state, state.legIndex, 'playing');
+  if (simState.mode === 'crashed') {
+    resetLeg(simState, simState.legIndex, 'playing');
     return;
   }
 
-  // Clickable Route Decision Card options (1 Kelda Strip / 2 The Light)
-  if (state.mode === 'playing' && state.cameraMode === 'chase' && state.routeDecisionOpen) {
-    const rc = ROUTE_CARD_BOUNDS;
-    if (pt.x >= rc.x + 10 && pt.x <= rc.x + rc.w - 10) {
-      if (pt.y >= rc.opt1Y && pt.y <= rc.opt1Y + rc.optH) {
-        selectRoute(state, 0);
+  // Interactive click hit-boxes for the Route Decision Card options
+  if (simState.mode === 'playing' && simState.cameraMode === 'chase' && simState.routeDecisionOpen) {
+    const card = ROUTE_CARD_BOUNDS;
+    if (pos.x >= card.x + 10 && pos.x <= card.x + card.w - 10) {
+      if (pos.y >= card.opt1Y && pos.y <= card.opt1Y + card.optH) {
+        selectRoute(simState, 0);
         return;
       }
-      if (pt.y >= rc.opt2Y && pt.y <= rc.opt2Y + rc.optH) {
-        selectRoute(state, 1);
+      if (pos.y >= card.opt2Y && pos.y <= card.opt2Y + card.optH) {
+        selectRoute(simState, 1);
         return;
       }
     }
   }
 
-  if (state.mode === 'playing') {
-    draggingYoke = true;
-    state.input.mouseActive = true;
-    state.input.mouseX = (pt.x / LOGICAL_W - 0.5) * 2;
-    state.input.mouseY = (pt.y / LOGICAL_H - 0.5) * 2;
+  if (simState.mode === 'playing') {
+    yokeDragActive = true;
+    simState.input.mouseActive = true;
+    simState.input.mouseX = (pos.x / VIEW_W - 0.5) * 2;
+    simState.input.mouseY = (pos.y / VIEW_H - 0.5) * 2;
   }
 });
 
-window.addEventListener('pointermove', (e) => {
-  if (!draggingYoke || state.mode !== 'playing') return;
-  const pt = canvasCoords(e);
-  state.input.mouseX = (pt.x / LOGICAL_W - 0.5) * 2;
-  state.input.mouseY = (pt.y / LOGICAL_H - 0.5) * 2;
+window.addEventListener('pointermove', (evt) => {
+  if (!yokeDragActive || simState.mode !== 'playing') return;
+  const pos = pointerToLogical(evt);
+  simState.input.mouseX = (pos.x / VIEW_W - 0.5) * 2;
+  simState.input.mouseY = (pos.y / VIEW_H - 0.5) * 2;
 });
 
 window.addEventListener('pointerup', () => {
-  draggingYoke = false;
-  state.input.mouseActive = false;
-  state.input.mouseX = 0;
-  state.input.mouseY = 0;
+  yokeDragActive = false;
+  simState.input.mouseActive = false;
+  simState.input.mouseX = 0;
+  simState.input.mouseY = 0;
 });
 
-let lastTs = performance.now();
-function loop(ts) {
+let prevFrameMs = performance.now();
+function tick(nowMs) {
   if (!window.__DAWNPOST_FROZEN__) {
-    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-    lastTs = ts;
-    stepGame(state, dt);
-    audio.update(state);
-    renderFrame(ctx, state, LOGICAL_W, LOGICAL_H);
+    const delta = Math.min(0.05, Math.max(0.001, (nowMs - prevFrameMs) / 1000));
+    prevFrameMs = nowMs;
+    stepGame(simState, delta);
+    soundEngine.update(simState);
+    renderFrame(drawCtx, simState, VIEW_W, VIEW_H);
   }
-  requestAnimationFrame(loop);
+  requestAnimationFrame(tick);
 }
 
-requestAnimationFrame(loop);
+requestAnimationFrame(tick);
