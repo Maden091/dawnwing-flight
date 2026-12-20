@@ -1,13 +1,24 @@
-// DAWNPOST Aviation HUD, Cockpit Instrument Console, Topographic Minimap,
-// Live Title Overlay, and Landing Debrief Results Card.
-// Crisp Canvas 2D vector layout on a 4px grid, zero overlaps, tabular figures.
+// DAWNPOST v4 Aviation HUD, Parchment Route Decision Card (1 Kelda +6L / 2 The Light +9L),
+// 3D Route Marker Pins, Flight Progress Strip, BEST 62% Throttle Console,
+// Topographic Minimap, Title Screen, and Landing Debrief Card.
+// Crisp vector layout on a 4px grid, zero overlaps, tabular figures.
 
 import { clamp, projectWorldPoint } from './math3d.js';
-import { LEGS, riverCenterX, riverHalfWidth } from './world.js';
-import { getActiveTarget } from './flight.js';
+import { LEGS, riverCenterX } from './world.js';
+import { BEST_THROTTLE, getActiveRoute, getActiveTarget } from './flight.js';
 
 const FONT_UI = '"Liberation Sans", "DejaVu Sans", system-ui, sans-serif';
 const FONT_MONO = '"Liberation Mono", "DejaVu Sans Mono", ui-monospace, monospace';
+
+export const ROUTE_CARD_BOUNDS = {
+  x: 18,
+  y: 112,
+  w: 266,
+  h: 236,
+  opt1Y: 184,
+  opt2Y: 238,
+  optH: 48,
+};
 
 function formatClock(sec) {
   const s = Math.max(0, Math.ceil(sec));
@@ -16,357 +27,675 @@ function formatClock(sec) {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-function drawMountainEmblem(ctx, x, y) {
+function drawPaperPlaneWing(ctx, x, y, scale = 1) {
   ctx.save();
   ctx.translate(x, y);
-  // Stylized twin-peak alpine golden crest
-  ctx.fillStyle = '#f2b840';
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#f8c848';
   ctx.beginPath();
-  ctx.moveTo(0, 26);
-  ctx.lineTo(14, 2);
-  ctx.lineTo(24, 18);
-  ctx.lineTo(31, 9);
-  ctx.lineTo(44, 26);
-  ctx.lineTo(34, 26);
-  ctx.lineTo(29, 17);
-  ctx.lineTo(23, 25);
-  ctx.lineTo(14, 11);
-  ctx.lineTo(6, 26);
+  ctx.moveTo(0, 8);
+  ctx.lineTo(30, 0);
+  ctx.lineTo(14, 16);
+  ctx.lineTo(10, 10);
   ctx.closePath();
   ctx.fill();
 
-  // Warm snow highlight on main peak
-  ctx.fillStyle = '#fff0b8';
+  ctx.fillStyle = '#e09a24';
   ctx.beginPath();
-  ctx.moveTo(14, 2);
-  ctx.lineTo(18, 9);
-  ctx.lineTo(14, 7.5);
-  ctx.lineTo(10.5, 9.5);
+  ctx.moveTo(10, 10);
+  ctx.lineTo(30, 0);
+  ctx.lineTo(15, 20);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
 }
 
+function drawMountainEmblem(ctx, x, y) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = '#f2b840';
+  ctx.beginPath();
+  ctx.moveTo(0, 24);
+  ctx.lineTo(13, 2);
+  ctx.lineTo(22, 16);
+  ctx.lineTo(29, 8);
+  ctx.lineTo(42, 24);
+  ctx.lineTo(32, 24);
+  ctx.lineTo(27, 16);
+  ctx.lineTo(21, 23);
+  ctx.lineTo(13, 10);
+  ctx.lineTo(6, 24);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#fff0b8';
+  ctx.beginPath();
+  ctx.moveTo(13, 2);
+  ctx.lineTo(17, 9);
+  ctx.lineTo(13, 7.2);
+  ctx.lineTo(9.8, 9.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFuelDropIcon(ctx, cx, cy, scale = 1, color = '#38a8f0') {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, -8);
+  ctx.bezierCurveTo(6, -1, 7, 4, 0, 8);
+  ctx.bezierCurveTo(-7, 4, -6, -1, 0, -8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.beginPath();
+  ctx.arc(-2, 1.5, 1.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSmallAirplaneIcon(ctx, cx, cy, scale = 1, color = '#ffffff', angle = 0) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, -8);
+  ctx.lineTo(2.2, -2);
+  ctx.lineTo(8.5, 1.5);
+  ctx.lineTo(8.5, 3.5);
+  ctx.lineTo(2.2, 2);
+  ctx.lineTo(2.2, 6.2);
+  ctx.lineTo(4.8, 7.8);
+  ctx.lineTo(4.8, 9.2);
+  ctx.lineTo(0, 8);
+  ctx.lineTo(-4.8, 9.2);
+  ctx.lineTo(-4.8, 7.8);
+  ctx.lineTo(-2.2, 6.2);
+  ctx.lineTo(-2.2, 2);
+  ctx.lineTo(-8.5, 3.5);
+  ctx.lineTo(-8.5, 1.5);
+  ctx.lineTo(-2.2, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawMountainRangeIcon(ctx, cx, cy, scale = 1, color = '#f0d8a8') {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-14, 7);
+  ctx.lineTo(-5, -7);
+  ctx.lineTo(1, 2);
+  ctx.lineTo(6, -5);
+  ctx.lineTo(14, 7);
+  ctx.closePath();
+  ctx.fill();
+  // Snow peak cap
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(-5, -7);
+  ctx.lineTo(-2.4, -3);
+  ctx.lineTo(-5, -4);
+  ctx.lineTo(-7.5, -3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// Top overlay strip matching mock-v4: DAWNPOST badge left, sleek flight progress center, timer + pause right
 function drawTopBar(ctx, state, width) {
-  const barH = 48;
+  const activeRoute = getActiveRoute(state);
 
-  // Deep navy beveled aviation top strip
-  const bg = ctx.createLinearGradient(0, 0, 0, barH);
-  bg.addColorStop(0, '#131d36');
-  bg.addColorStop(1, '#0d1528');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, barH);
+  // Subtle top sky vignette gradient so floating HUD reads effortlessly with zero heavy bar clutter
+  const topFade = ctx.createLinearGradient(0, 0, 0, 88);
+  topFade.addColorStop(0, 'rgba(12, 16, 40, 0.72)');
+  topFade.addColorStop(0.65, 'rgba(14, 18, 44, 0.34)');
+  topFade.addColorStop(1, 'rgba(14, 18, 44, 0.0)');
+  ctx.fillStyle = topFade;
+  ctx.fillRect(0, 0, width, 88);
 
-  // Angled decorative outer shoulder notches (matching approved layout)
-  ctx.fillStyle = '#0a1120';
+  // Left: DAWNPOST brand lockup + mail leg subtitle
+  ctx.fillStyle = 'rgba(13, 19, 44, 0.78)';
   ctx.beginPath();
-  ctx.moveTo(0, barH);
-  ctx.lineTo(240, barH);
-  ctx.lineTo(222, barH + 10);
-  ctx.lineTo(0, barH + 10);
-  ctx.closePath();
+  ctx.roundRect(16, 12, 270, 68, 12);
   ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(width, barH);
-  ctx.lineTo(width - 216, barH);
-  ctx.lineTo(width - 198, barH + 10);
-  ctx.lineTo(width, barH + 10);
-  ctx.closePath();
-  ctx.fill();
-
-  // Crisp subtle bottom hairline + gold corner accents
-  ctx.strokeStyle = 'rgba(148, 178, 224, 0.24)';
+  ctx.strokeStyle = 'rgba(164, 188, 232, 0.2)';
   ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, barH + 0.5);
-  ctx.lineTo(width, barH + 0.5);
   ctx.stroke();
 
-  ctx.fillStyle = '#f2b840';
-  ctx.fillRect(16, barH + 7, 176, 2.5);
-  ctx.fillRect(width - 192, barH + 7, 176, 2.5);
-
-  // Left: Mountain emblem + DAWNPOST wordmark
-  drawMountainEmblem(ctx, 16, 11);
-  ctx.fillStyle = '#f8c852';
-  ctx.font = `700 23px ${FONT_UI}`;
+  ctx.fillStyle = '#f8c848';
+  ctx.font = `800 30px ${FONT_UI}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('DAWNPOST', 68, 7);
+  ctx.fillText('DAWNPOST', 28, 17);
+  drawPaperPlaneWing(ctx, 206, 17, 1.05);
 
-  ctx.fillStyle = '#8fa6cc';
-  ctx.font = `600 10px ${FONT_MONO}`;
-  ctx.fillText('LOW-POLY FLIGHT', 70, 34);
-
-  // Center: Mail icon + Leg mission title + Rings progress
-  const cx = width * 0.5;
-  const missionText = state.leg.subtitle;
-  ctx.font = `600 15px ${FONT_UI}`;
-  const tw = ctx.measureText(missionText).width;
-  const iconX = cx - tw * 0.5 - 26;
-
-  // Envelope vector icon
-  ctx.save();
-  ctx.strokeStyle = '#d8e4f6';
-  ctx.lineWidth = 1.6;
-  ctx.strokeRect(iconX, 16, 18, 13);
+  // Envelope vector icon + active leg subtitle
+  const subY = 58;
+  ctx.strokeStyle = '#dce6f6';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(28, subY - 5, 14, 10);
   ctx.beginPath();
-  ctx.moveTo(iconX, 16);
-  ctx.lineTo(iconX + 9, 23);
-  ctx.lineTo(iconX + 18, 16);
+  ctx.moveTo(28, subY - 5);
+  ctx.lineTo(35, subY + 1);
+  ctx.lineTo(42, subY - 5);
   ctx.stroke();
-  ctx.restore();
 
-  ctx.fillStyle = '#eef4fc';
+  const subtitle = `LEG ${state.leg.id} — MAIL TO ${activeRoute.name}`;
+  ctx.fillStyle = '#e4eefc';
+  ctx.font = `600 11px ${FONT_MONO}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(missionText, iconX + 26, 23);
+  ctx.fillText(subtitle, 49, subY);
 
-  // Subtle center underline
-  ctx.fillStyle = 'rgba(130, 166, 224, 0.45)';
-  ctx.fillRect(cx - 110, barH - 4, 220, 2);
-
-  // Rings cleared subtle badge to right of mission
+  // Center: sleek horizontal flight progress bar with plane, golden waypoint dots & finish flag
+  const progW = 296;
+  const progX = width * 0.5 - progW * 0.5;
+  const progY = 30;
   const ringsHit = state.rings.filter((r) => r.passed).length;
-  const ringBadgeX = cx + tw * 0.5 + 18;
-  if (state.mode !== 'title') {
-    ctx.fillStyle = 'rgba(248, 200, 82, 0.14)';
+  const progress = clamp((state.plane.z + 720) / 1920, 0.04, 0.96);
+
+  ctx.strokeStyle = 'rgba(200, 214, 240, 0.34)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(progX + 16, progY);
+  ctx.lineTo(progX + progW - 18, progY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Active traveled golden line
+  ctx.strokeStyle = 'rgba(255, 216, 98, 0.82)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(progX + 16, progY);
+  ctx.lineTo(progX + 16 + (progW - 34) * progress, progY);
+  ctx.stroke();
+
+  // Plane icon at start/current progress
+  drawSmallAirplaneIcon(ctx, progX + 16 + (progW - 34) * progress, progY, 0.85, '#ffffff', Math.PI * 0.5);
+
+  // Golden waypoint ring dots along the bar
+  const dotXs = [progX + progW * 0.42, progX + progW * 0.64, progX + progW * 0.8];
+  for (let i = 0; i < dotXs.length; i++) {
+    const passed = i < ringsHit;
+    const dx = dotXs[i];
+    ctx.fillStyle = passed ? 'rgba(72, 224, 128, 0.35)' : 'rgba(255, 214, 96, 0.32)';
     ctx.beginPath();
-    ctx.roundRect(ringBadgeX, 13, 86, 22, 6);
+    ctx.arc(dx, progY, 7, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(248, 200, 82, 0.42)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#f8d274';
-    ctx.font = `700 11px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`RINGS ${ringsHit}/${state.rings.length}`, ringBadgeX + 43, 24);
+    ctx.fillStyle = passed ? '#4ce482' : '#ffd862';
+    ctx.beginPath();
+    ctx.arc(dx, progY, 3.6, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Right: Clock icon + Countdown timer + Pause indicator
-  const timerX = width - 92;
-  ctx.strokeStyle = '#e8eef8';
-  ctx.lineWidth = 1.8;
+  // Destination flag icon at right end of progress bar
+  const fx = progX + progW - 10;
+  ctx.strokeStyle = '#dce6f6';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.arc(timerX - 42, 20, 8.5, 0, Math.PI * 2);
+  ctx.moveTo(fx, progY + 7);
+  ctx.lineTo(fx, progY - 7);
+  ctx.stroke();
+  ctx.fillStyle = '#dce6f6';
+  ctx.fillRect(fx, progY - 7, 9, 6);
+
+  // Right: clean navy timer card + separate circular/rounded pause button
+  const timerBoxX = width - 196;
+  ctx.fillStyle = 'rgba(13, 19, 44, 0.82)';
+  ctx.beginPath();
+  ctx.roundRect(timerBoxX, 14, 126, 48, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(164, 188, 232, 0.24)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Clock icon
+  ctx.strokeStyle = '#e8eef8';
+  ctx.lineWidth = 1.7;
+  ctx.beginPath();
+  ctx.arc(timerBoxX + 24, 32, 8.5, 0, Math.PI * 2);
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(timerX - 42, 20);
-  ctx.lineTo(timerX - 42, 15);
-  ctx.moveTo(timerX - 42, 20);
-  ctx.lineTo(timerX - 38, 22);
+  ctx.moveTo(timerBoxX + 24, 32);
+  ctx.lineTo(timerBoxX + 24, 27);
+  ctx.moveTo(timerBoxX + 24, 32);
+  ctx.lineTo(timerBoxX + 28, 34);
   ctx.stroke();
 
   ctx.fillStyle = state.timeRemaining < 30 ? '#ff7c68' : '#ffffff';
   ctx.font = `700 22px ${FONT_MONO}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(formatClock(state.timeRemaining), timerX - 26, 20);
+  ctx.fillText(formatClock(state.timeRemaining), timerBoxX + 42, 32);
 
-  ctx.fillStyle = '#8fa6cc';
-  ctx.font = `600 9px ${FONT_MONO}`;
+  ctx.fillStyle = '#96aacb';
+  ctx.font = `700 9px ${FONT_MONO}`;
   ctx.textAlign = 'center';
-  ctx.fillText('TIME TO LAND', timerX - 4, 39);
+  ctx.fillText('TIME', timerBoxX + 63, 52);
 
-  // Pause double-bar button on far right
-  ctx.fillStyle = 'rgba(186, 204, 232, 0.72)';
-  ctx.fillRect(width - 24, 15, 3.5, 16);
-  ctx.fillRect(width - 16, 15, 3.5, 16);
+  // Pause button
+  ctx.fillStyle = 'rgba(13, 19, 44, 0.82)';
+  ctx.beginPath();
+  ctx.roundRect(width - 58, 14, 42, 42, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(164, 188, 232, 0.24)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#e8eef8';
+  ctx.fillRect(width - 42, 27, 4, 16);
+  ctx.fillRect(width - 34, 27, 4, 16);
 }
 
-// Floating 3D-projected destination pill (e.g., "KELDA STRIP  2.8 KM")
-function drawWaypointPill(ctx, cam, state, width, height) {
-  if (state.mode === 'title' || state.mode === 'debrief') return;
+// Stylized pilot avatar portrait for Route Decision Card (matching mock-v4)
+function drawPilotAvatar(ctx, cx, cy, r) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#4e968c';
+  ctx.fill();
+  ctx.clip();
 
-  const rw = state.leg.runway;
-  const p = state.plane;
-  const distKm = Math.max(0.1, Math.hypot(rw.x - p.x, rw.z - p.z) / 1000);
-  const label = `${state.leg.name}  ${distKm.toFixed(1)} KM`;
+  // Pilot jacket shoulders
+  ctx.fillStyle = '#203c62';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.92, r * 0.82, r * 0.56, 0, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Anchor slightly above the runway threshold / active approach
-  const anchor = {
-    x: rw.x,
-    y: rw.y + 115,
-    z: rw.z - rw.length * 0.25,
-  };
-  let sp = projectWorldPoint(cam, anchor);
-  if (!sp) {
-    sp = { x: width * 0.65, y: 200 };
+  // Warm orange bush-pilot scarf
+  ctx.fillStyle = '#e8783c';
+  ctx.beginPath();
+  ctx.moveTo(cx - 10, cy + 8);
+  ctx.lineTo(cx + 10, cy + 8);
+  ctx.lineTo(cx + 6, cy + 20);
+  ctx.lineTo(cx - 6, cy + 20);
+  ctx.closePath();
+  ctx.fill();
+
+  // Neck & head
+  ctx.fillStyle = '#f0ba94';
+  ctx.fillRect(cx - 4, cy + 2, 8, 8);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 3, 10, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Hair
+  ctx.fillStyle = '#74482c';
+  ctx.beginPath();
+  ctx.arc(cx, cy - 8, 11, Math.PI * 0.95, Math.PI * 2.05);
+  ctx.fill();
+
+  // Aviation headset band & earcups
+  ctx.strokeStyle = '#283040';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 4, 12.5, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.stroke();
+  ctx.fillStyle = '#e8edf5';
+  ctx.fillRect(cx - 14, cy - 6, 4.5, 9);
+  ctx.fillRect(cx + 9.5, cy - 6, 4.5, 9);
+
+  // Friendly eyes & slight smile
+  ctx.fillStyle = '#222630';
+  ctx.beginPath();
+  ctx.arc(cx - 3.5, cy - 3.5, 1.3, 0, Math.PI * 2);
+  ctx.arc(cx + 3.5, cy - 3.5, 1.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#9c5846';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 1, 3.2, 0.2, Math.PI - 0.2);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Subtle cream rim around portrait
+  ctx.strokeStyle = '#e6c88a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+// Warm parchment Route Decision Card on left side (1 Kelda Strip +6L / 2 The Light +9L, press 1 or 2)
+function drawRouteDecisionCard(ctx, state) {
+  if (state.mode !== 'playing' || state.cameraMode === 'cockpit' || !state.routeDecisionOpen) return;
+
+  const { x, y, w, h } = ROUTE_CARD_BOUNDS;
+  const routes = state.leg.routes;
+
+  ctx.save();
+  // Soft contact shadow separating parchment card from dusk sky
+  ctx.shadowColor = 'rgba(8, 12, 26, 0.44)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+
+  // Warm parchment cream card body
+  ctx.fillStyle = '#fdf2da';
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 14);
+  ctx.fill();
+  ctx.restore();
+
+  // Golden border edge
+  ctx.strokeStyle = 'rgba(246, 198, 92, 0.72)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 14);
+  ctx.stroke();
+
+  // Header: pilot portrait + "CHOOSE YOUR ROUTE"
+  drawPilotAvatar(ctx, x + 36, y + 36, 22);
+  ctx.fillStyle = '#18243a';
+  ctx.font = `800 15px ${FONT_UI}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CHOOSE YOUR ROUTE', x + 70, y + 36);
+
+  // Two selectable route options
+  const rowYs = [ROUTE_CARD_BOUNDS.opt1Y, ROUTE_CARD_BOUNDS.opt2Y];
+  for (let i = 0; i < routes.length; i++) {
+    const rt = routes[i];
+    const ry = rowYs[i];
+    const rh = ROUTE_CARD_BOUNDS.optH;
+    const isSel = state.selectedRoute === i;
+
+    ctx.fillStyle = isSel ? '#f7e4bc' : '#f5e8cc';
+    ctx.beginPath();
+    ctx.roundRect(x + 12, ry, w - 24, rh, 10);
+    ctx.fill();
+
+    ctx.strokeStyle = isSel ? '#d89b2c' : 'rgba(24, 36, 58, 0.14)';
+    ctx.lineWidth = isSel ? 1.8 : 1;
+    ctx.stroke();
+
+    // Number circle badge (1 or 2)
+    ctx.fillStyle = '#1a2740';
+    ctx.beginPath();
+    ctx.arc(x + 32, ry + rh * 0.5, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 13px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(rt.id), x + 32, ry + rh * 0.5 + 0.5);
+
+    // Route Name + Distance/Risk subtitle
+    ctx.fillStyle = '#142034';
+    ctx.font = `800 13px ${FONT_UI}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(rt.name, x + 54, ry + 8);
+
+    ctx.fillStyle = '#4e5d75';
+    ctx.font = `600 11px ${FONT_UI}`;
+    ctx.fillText(`${rt.distanceLabel} — ${rt.riskLabel}`, x + 54, ry + 26);
+
+    // Fuel bonus droplet + "+6L" / "+9L" (+ mountain icon on risky route)
+    const bonusX = rt.icon === 'mountain' ? x + w - 82 : x + w - 60;
+    drawFuelDropIcon(ctx, bonusX, ry + rh * 0.5, 0.9, '#2088d8');
+    ctx.fillStyle = '#165896';
+    ctx.font = `800 13px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`+${rt.fuelBonus}L`, bonusX + 11, ry + rh * 0.5 + 0.5);
+
+    if (rt.icon === 'mountain') {
+      drawMountainRangeIcon(ctx, x + w - 28, ry + rh * 0.5 + 1, 0.72, '#e2b668');
+    }
   }
 
-  // Clamp cleanly into upper-mid sky safe box so it NEVER overlaps top bar or instrument console
-  const pillW = 204;
-  const pillH = 38;
+  // Dark navy bottom instruction strip inside card ("1 or 2   press 1 or 2")
+  const footY = y + h - 42;
+  ctx.fillStyle = '#18243c';
+  ctx.beginPath();
+  ctx.roundRect(x + 2, footY, w - 4, 40, [0, 0, 12, 12]);
+  ctx.fill();
+
+  const drawKeyCap = (kx, ky, label) => {
+    ctx.fillStyle = '#f2ede2';
+    ctx.beginPath();
+    ctx.roundRect(kx, ky, 22, 20, 4);
+    ctx.fill();
+    ctx.fillStyle = '#162034';
+    ctx.font = `800 11px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, kx + 11, ky + 10.5);
+  };
+
+  drawKeyCap(x + 22, footY + 10, '1');
+  ctx.fillStyle = '#d4dff2';
+  ctx.font = `600 12px ${FONT_UI}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('or', x + 52, footY + 20);
+  drawKeyCap(x + 72, footY + 10, '2');
+
+  ctx.fillStyle = '#f5f8ff';
+  ctx.font = `700 12px ${FONT_UI}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('press 1 or 2', x + 106, footY + 20);
+}
+
+// 3D world destination pins:
+// - When route decision is open in chase view: clean circular icons + labels for BOTH Kelda Strip & The Light (like mock-v4)
+// - Otherwise (cockpit / locked final): crisp active emerald destination pill
+function drawWaypointPins(ctx, cam, state, width, height) {
+  if (state.mode === 'title' || state.mode === 'debrief') return;
+
+  if (state.cameraMode === 'chase' && state.routeDecisionOpen) {
+    const routes = state.leg.routes;
+    for (let ri = 0; ri < routes.length; ri++) {
+      const rt = routes[ri];
+      const rw = rt.runway;
+      const anchor = { x: rw.x, y: rw.y + (ri === 0 ? 55 : 72), z: rw.z - rw.length * 0.28 };
+      const sp = projectWorldPoint(cam, anchor);
+      if (!sp) continue;
+
+      const px = clamp(sp.x, 308, width - 110);
+      const py = clamp(sp.y, 130, height - 220);
+
+      ctx.save();
+      ctx.translate(px, py);
+
+      if (ri === 0) {
+        // Circular airplane pin badge ("KELDA STRIP")
+        ctx.fillStyle = 'rgba(18, 28, 44, 0.86)';
+        ctx.beginPath();
+        ctx.arc(0, -18, 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = state.selectedRoute === 0 ? '#ffd862' : '#eef4fc';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        drawSmallAirplaneIcon(ctx, 0, -18, 0.95, '#ffffff', 0.45);
+      } else {
+        // Mountain crest icon + golden "2" badge ("THE LIGHT")
+        drawMountainRangeIcon(ctx, 0, -16, 1.15, '#fff0c4');
+        ctx.fillStyle = '#f6c84c';
+        ctx.beginPath();
+        ctx.arc(0, -34, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#182034';
+        ctx.font = `800 10px ${FONT_MONO}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('2', 0, -33.5);
+      }
+
+      // Crisp shadowed uppercase label + downward caret
+      ctx.font = `800 12px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.82)';
+      ctx.fillText(rt.name, 1, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(rt.name, 0, 4);
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-4, 21);
+      ctx.lineTo(0, 25);
+      ctx.lineTo(4, 21);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+    return;
+  }
+
+  // Standard active emerald waypoint pill (cockpit approach & post-selection chase)
+  const route = getActiveRoute(state);
+  const rw = route.runway;
+  const p = state.plane;
+  const distKm = Math.max(0.1, Math.hypot(rw.x - p.x, rw.z - p.z) / 1000);
+  const label = `${route.name}  ${distKm.toFixed(1)} KM`;
+
+  const anchor = { x: rw.x, y: rw.y + 108, z: rw.z - rw.length * 0.25 };
+  const sp = projectWorldPoint(cam, anchor) || { x: width * 0.5, y: 175 };
+
+  const pillW = 206;
+  const pillH = 36;
   const px = clamp(sp.x, pillW * 0.5 + 24, width - pillW * 0.5 - 24);
-  const py = clamp(sp.y, 82, height - 220);
+  const py = clamp(sp.y, 142, height - 245);
 
   ctx.save();
   ctx.translate(px, py);
 
-  // Soft shadow for separation from bright dawn horizon
-  ctx.fillStyle = 'rgba(12, 20, 32, 0.34)';
+  ctx.fillStyle = 'rgba(12, 20, 32, 0.36)';
   ctx.beginPath();
   ctx.roundRect(-pillW * 0.5 + 2, -pillH * 0.5 + 4, pillW, pillH, 10);
   ctx.fill();
 
-  // Pill body (crisp forest-slate with emerald border)
-  ctx.fillStyle = 'rgba(26, 46, 44, 0.88)';
+  ctx.fillStyle = 'rgba(22, 42, 42, 0.88)';
   ctx.beginPath();
   ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 10);
   ctx.fill();
   ctx.strokeStyle = '#4ad47a';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Left emerald diamond airplane badge
   ctx.save();
   ctx.translate(-pillW * 0.5 + 16, 0);
   ctx.rotate(Math.PI * 0.25);
   ctx.fillStyle = '#38c76c';
   ctx.beginPath();
-  ctx.roundRect(-14, -14, 28, 28, 5);
+  ctx.roundRect(-13, -13, 26, 26, 5);
   ctx.fill();
   ctx.strokeStyle = '#c8ffe0';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.4;
   ctx.stroke();
   ctx.restore();
 
-  // Plane silhouette inside diamond
-  ctx.save();
-  ctx.translate(-pillW * 0.5 + 16, 0);
-  ctx.fillStyle = '#0c2618';
-  ctx.beginPath();
-  ctx.moveTo(0, -8);
-  ctx.lineTo(2.4, -2);
-  ctx.lineTo(9, 1.5);
-  ctx.lineTo(9, 3.5);
-  ctx.lineTo(2.4, 2);
-  ctx.lineTo(2.4, 6.5);
-  ctx.lineTo(5, 8);
-  ctx.lineTo(5, 9.5);
-  ctx.lineTo(0, 8.2);
-  ctx.lineTo(-5, 9.5);
-  ctx.lineTo(-5, 8);
-  ctx.lineTo(-2.4, 6.5);
-  ctx.lineTo(-2.4, 2);
-  ctx.lineTo(-9, 3.5);
-  ctx.lineTo(-9, 1.5);
-  ctx.lineTo(-2.4, -2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+  drawSmallAirplaneIcon(ctx, -pillW * 0.5 + 16, 0, 0.92, '#0c2618', 0);
 
-  // Crisp label
   ctx.fillStyle = '#f4fcf6';
-  ctx.font = `700 13px ${FONT_MONO}`;
+  ctx.font = `700 12px ${FONT_MONO}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, -pillW * 0.5 + 42, 0);
+  ctx.fillText(label, -pillW * 0.5 + 40, 0.5);
 
-  // Downward green pointer caret below pill
   ctx.fillStyle = '#4ad47a';
   ctx.beginPath();
-  ctx.moveTo(-7, pillH * 0.5 + 3);
-  ctx.lineTo(7, pillH * 0.5 + 3);
-  ctx.lineTo(0, pillH * 0.5 + 13);
+  ctx.moveTo(-6, pillH * 0.5 + 3);
+  ctx.lineTo(6, pillH * 0.5 + 3);
+  ctx.lineTo(0, pillH * 0.5 + 11);
   ctx.closePath();
   ctx.fill();
 
   ctx.restore();
 }
 
-// Round analog aviation gauge (Airspeed or Altimeter)
-function drawAnalogDial(ctx, cx, cy, r, title, unit, valueNorm, ticks, needle2Norm = null) {
+// Backlit round aviation dial (RPM x100 or VERT climb/descent indicator)
+function drawAnalogDial(ctx, cx, cy, r, title, unit, valueNorm, ticks, opts = {}) {
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Outer machined dark bezel
-  ctx.fillStyle = '#1d222c';
+  // Outer sculpted steel bezel
+  const bezGrad = ctx.createLinearGradient(0, -r - 5, 0, r + 5);
+  bezGrad.addColorStop(0, '#364052');
+  bezGrad.addColorStop(1, '#121620');
+  ctx.fillStyle = bezGrad;
   ctx.beginPath();
-  ctx.arc(0, 0, r + 4, 0, Math.PI * 2);
+  ctx.arc(0, 0, r + 5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#384152';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#4a556a';
+  ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Dial face
-  ctx.fillStyle = '#0c1018';
+  // Dial face with soft subtle backlight gradient
+  const faceGrad = ctx.createRadialGradient(0, -r * 0.25, 4, 0, 0, r);
+  faceGrad.addColorStop(0, '#18202c');
+  faceGrad.addColorStop(1, '#090d14');
+  ctx.fillStyle = faceGrad;
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.fill();
 
-  // Colored operating arc on Airspeed
-  if (title === 'AIRSPEED') {
-    const startA = Math.PI * 0.78;
-    const sweep = Math.PI * 1.44;
-    ctx.lineWidth = 3.5;
+  const a0 = Math.PI * 0.78;
+  const span = Math.PI * 1.44;
+
+  if (opts.coloredArc) {
+    ctx.lineWidth = 3.2;
     ctx.strokeStyle = '#34c46e';
     ctx.beginPath();
-    ctx.arc(0, 0, r - 6, startA + sweep * 0.18, startA + sweep * 0.72);
+    ctx.arc(0, 0, r - 6, a0 + span * 0.22, a0 + span * 0.7);
     ctx.stroke();
     ctx.strokeStyle = '#f0b844';
     ctx.beginPath();
-    ctx.arc(0, 0, r - 6, startA + sweep * 0.72, startA + sweep * 0.9);
+    ctx.arc(0, 0, r - 6, a0 + span * 0.7, a0 + span * 0.88);
     ctx.stroke();
     ctx.strokeStyle = '#e85a48';
     ctx.beginPath();
-    ctx.arc(0, 0, r - 6, startA + sweep * 0.9, startA + sweep);
+    ctx.arc(0, 0, r - 6, a0 + span * 0.88, a0 + span);
     ctx.stroke();
   }
 
-  // Tick marks
-  const a0 = Math.PI * 0.78;
-  const span = Math.PI * 1.44;
   for (let i = 0; i <= ticks; i++) {
     const a = a0 + (i / ticks) * span;
     const major = i % 2 === 0;
-    const rIn = r - (major ? 10 : 6);
-    ctx.strokeStyle = major ? '#d8e0ec' : '#6c778c';
-    ctx.lineWidth = major ? 1.6 : 1;
+    const rIn = r - (major ? 9.5 : 5.5);
+    ctx.strokeStyle = major ? '#e2e9f5' : '#6c7990';
+    ctx.lineWidth = major ? 1.5 : 1;
     ctx.beginPath();
     ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
     ctx.lineTo(Math.cos(a) * (r - 2), Math.sin(a) * (r - 2));
     ctx.stroke();
   }
 
-  // Labels
-  ctx.fillStyle = '#9aa8be';
+  ctx.fillStyle = '#aebcd4';
   ctx.font = `700 8px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 0, -r * 0.34);
-  ctx.fillStyle = '#738299';
+  ctx.fillText(title, 0, r * 0.34);
+  ctx.fillStyle = '#7b8aa2';
   ctx.font = `600 7px ${FONT_MONO}`;
-  ctx.fillText(unit, 0, r * 0.48);
+  ctx.fillText(unit, 0, r * 0.56);
 
-  // Secondary short needle (e.g. 1000m hand on altimeter)
-  if (needle2Norm !== null) {
-    const a2 = a0 + clamp(needle2Norm, 0, 1) * span;
-    ctx.strokeStyle = '#f0b844';
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a2) * (r * 0.48), Math.sin(a2) * (r * 0.48));
-    ctx.stroke();
-  }
-
-  // Main white needle
+  // Illuminated needle
   const an = a0 + clamp(valueNorm, 0, 1) * span;
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = '#ff6b4a';
+  ctx.lineWidth = 2.4;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(-Math.cos(an) * 6, -Math.sin(an) * 6);
+  ctx.moveTo(-Math.cos(an) * 5, -Math.sin(an) * 5);
   ctx.lineTo(Math.cos(an) * (r - 8), Math.sin(an) * (r - 8));
   ctx.stroke();
 
-  // Center pin
-  ctx.fillStyle = '#e86852';
+  ctx.fillStyle = '#dce4f0';
   ctx.beginPath();
-  ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+  ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
@@ -377,31 +706,38 @@ function drawAttitudeDial(ctx, cx, cy, r, pitch, roll) {
   ctx.save();
   ctx.translate(cx, cy);
 
-  ctx.fillStyle = '#1d222c';
+  const bezGrad = ctx.createLinearGradient(0, -r - 5, 0, r + 5);
+  bezGrad.addColorStop(0, '#3a4458');
+  bezGrad.addColorStop(1, '#121620');
+  ctx.fillStyle = bezGrad;
   ctx.beginPath();
-  ctx.arc(0, 0, r + 4, 0, Math.PI * 2);
+  ctx.arc(0, 0, r + 5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#384152';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#505c74';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  // Clip interior sky/earth horizon sphere
   ctx.save();
   ctx.beginPath();
   ctx.arc(0, 0, r - 1, 0, Math.PI * 2);
   ctx.clip();
 
   ctx.rotate(-roll);
-  const pitchPx = clamp(pitch * 68, -r * 0.75, r * 0.75);
+  const pitchPx = clamp(pitch * 66, -r * 0.72, r * 0.72);
 
-  // Sky upper half
-  ctx.fillStyle = '#3a6ea8';
+  // Rich blue sky & warm brown earth sphere halves
+  const skyG = ctx.createLinearGradient(0, -r, 0, pitchPx);
+  skyG.addColorStop(0, '#2a62a4');
+  skyG.addColorStop(1, '#5ca0d8');
+  ctx.fillStyle = skyG;
   ctx.fillRect(-r * 1.6, -r * 1.8 + pitchPx, r * 3.2, r * 1.8);
-  // Earth lower half
-  ctx.fillStyle = '#8a5838';
+
+  const gndG = ctx.createLinearGradient(0, pitchPx, 0, r);
+  gndG.addColorStop(0, '#96623a');
+  gndG.addColorStop(1, '#5a3822');
+  ctx.fillStyle = gndG;
   ctx.fillRect(-r * 1.6, pitchPx, r * 3.2, r * 1.8);
 
-  // Horizon white line & pitch ladder
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
@@ -409,7 +745,7 @@ function drawAttitudeDial(ctx, cx, cy, r, pitch, roll) {
   ctx.lineTo(r, pitchPx);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.62)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.68)';
   ctx.lineWidth = 1;
   for (const off of [-14, -7, 7, 14]) {
     const w = Math.abs(off) === 14 ? 14 : 8;
@@ -420,7 +756,7 @@ function drawAttitudeDial(ctx, cx, cy, r, pitch, roll) {
   }
   ctx.restore();
 
-  // Outer bank tick marks
+  // Bank index ticks
   for (const deg of [-60, -30, 0, 30, 60]) {
     const a = ((deg - 90) * Math.PI) / 180;
     ctx.strokeStyle = deg === 0 ? '#f8c852' : '#d8e0ec';
@@ -431,8 +767,8 @@ function drawAttitudeDial(ctx, cx, cy, r, pitch, roll) {
     ctx.stroke();
   }
 
-  // Fixed amber miniature aircraft wings reference symbol
-  ctx.strokeStyle = '#f8b840';
+  // Fixed golden wing reference symbol
+  ctx.strokeStyle = '#f8be44';
   ctx.lineWidth = 2.6;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -443,7 +779,7 @@ function drawAttitudeDial(ctx, cx, cy, r, pitch, roll) {
   ctx.lineTo(6, 0);
   ctx.lineTo(6, 4);
   ctx.stroke();
-  ctx.fillStyle = '#f8b840';
+  ctx.fillStyle = '#f8be44';
   ctx.beginPath();
   ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
   ctx.fill();
@@ -451,132 +787,54 @@ function drawAttitudeDial(ctx, cx, cy, r, pitch, roll) {
   ctx.restore();
 }
 
-// Recessed digital telemetry bay
-function drawDigitalBay(ctx, x, y, w, h, label, value, unit, barOpts = null) {
-  ctx.fillStyle = '#121822';
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 8);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(130, 152, 184, 0.22)';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  // Top label
-  ctx.fillStyle = '#9aa8be';
-  ctx.font = `700 11px ${FONT_MONO}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(label, x + w * 0.5, y + 7);
-
-  // Main large tabular figure
-  ctx.fillStyle = '#f6f9ff';
-  ctx.font = `700 28px ${FONT_MONO}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(value, x + w * 0.5 - (unit ? 8 : 0), y + (barOpts ? 42 : 48));
-
-  // Unit subscript
-  if (unit) {
-    ctx.fillStyle = '#8b9ab2';
-    ctx.font = `700 10px ${FONT_MONO}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(unit, x + w - 8, y + (barOpts ? 52 : h - 8));
-  }
-
-  // Optional segmented gauge bar (Fuel / Throttle)
-  if (barOpts) {
-    const segs = 8;
-    const pad = 10;
-    const gap = 3;
-    const segW = (w - pad * 2 - gap * (segs - 1)) / segs;
-    const segY = y + h - 16;
-    const filled = Math.round(clamp(barOpts.ratio, 0, 1) * segs);
-    for (let i = 0; i < segs; i++) {
-      let col = '#263042';
-      if (i < filled) {
-        if (barOpts.kind === 'fuel') {
-          col = i < 2 ? '#e85a48' : i < 4 ? '#f2be42' : '#42d474';
-        } else {
-          col = i >= 6 ? '#e86848' : '#f2ae3d';
-        }
-      }
-      ctx.fillStyle = col;
-      ctx.fillRect(x + pad + i * (segW + gap), segY, segW, 8);
-    }
-  }
-}
-
-// Green status lamp indicator (WHEELS / WING / TAIL)
-function drawStatusLamp(ctx, cx, cy, label, status) {
-  const color = status === 'ok' ? '#3be268' : status === 'warn' ? '#f6ba42' : '#ef5648';
-  const glow = status === 'ok' ? 'rgba(59, 226, 104, 0.35)' : status === 'warn' ? 'rgba(246, 186, 66, 0.35)' : 'rgba(239, 86, 72, 0.38)';
-
-  // Recessed socket
-  ctx.fillStyle = '#0d1118';
-  ctx.beginPath();
-  ctx.arc(cx, cy, 13, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#30394a';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Subtle LED halo
-  const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, 12);
-  g.addColorStop(0, color);
-  g.addColorStop(0.65, glow);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 12, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Lamp core
+// Inline green status lamp indicator (WHEELS / WING / TAIL)
+function drawCompactLamp(ctx, x, y, label, status) {
+  const color = status === 'ok' ? '#3ae468' : status === 'warn' ? '#f6ba42' : '#ef5648';
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.arc(cx, cy, 6.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.68)';
-  ctx.beginPath();
-  ctx.arc(cx - 2, cy - 2, 2, 0, Math.PI * 2);
+  ctx.arc(x, y, 4.5, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#b4c2d6';
-  ctx.font = `700 9px ${FONT_MONO}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(label, cx, cy + 18);
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.beginPath();
+  ctx.arc(x - 1.3, y - 1.3, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#c4d2e6';
+  ctx.font = `700 10px ${FONT_MONO}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + 9, y + 0.5);
 }
 
 // Circular topographic minimap in bottom-right corner
 function drawMinimap(ctx, state, cx, cy, r) {
   const p = state.plane;
   const leg = state.leg;
-  const rw = leg.runway;
-  const range = 1650; // world meters visible to edge
+  const activeRoute = getActiveRoute(state);
+  const rw = activeRoute.runway;
+  const range = 1650;
 
   ctx.save();
 
-  // Outer brass-slate ring bezel
-  ctx.fillStyle = '#151b26';
+  // Sculpted brass-gold aviation ring bezel
+  ctx.fillStyle = '#121824';
   ctx.beginPath();
   ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#8e7e56';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = '#9c8a5c';
+  ctx.lineWidth = 2.6;
   ctx.stroke();
 
-  // Clip circle map area
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.clip();
 
-  // Valley topographic base color
-  ctx.fillStyle = '#3e625a';
+  // Deep alpine valley topographic tint
+  ctx.fillStyle = '#243a46';
   ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
 
-  // World-to-minimap transform (North up, centered between player & runway)
   const mapCx = p.x * 0.65 + rw.x * 0.35;
   const mapCz = p.z * 0.65 + rw.z * 0.35;
   const toMap = (wx, wz) => ({
@@ -584,16 +842,22 @@ function drawMinimap(ctx, state, cx, cy, r) {
     y: cy - ((wz - mapCz) / range) * r,
   });
 
-  // Highland contour tint
-  ctx.fillStyle = '#5c7c54';
-  const valleyC = toMap(rw.x + 120, rw.z - 120);
+  // Sunlit valley meadow landmass contours
+  ctx.fillStyle = '#486c48';
+  const valleyC = toMap(rw.x + 140, rw.z - 160);
   ctx.beginPath();
-  ctx.ellipse(valleyC.x, valleyC.y, r * 0.72, r * 1.1, 0.15, 0, Math.PI * 2);
+  ctx.ellipse(valleyC.x, valleyC.y, r * 0.72, r * 1.15, 0.14, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#68864c';
+  const hillC = toMap(leg.routes[1].runway.x, leg.routes[1].runway.z);
+  ctx.beginPath();
+  ctx.ellipse(hillC.x, hillC.y, r * 0.42, r * 0.58, -0.2, 0, Math.PI * 2);
   ctx.fill();
 
   // Winding turquoise river ribbon
-  ctx.strokeStyle = '#5cc6d8';
-  ctx.lineWidth = 11;
+  ctx.strokeStyle = '#42a8c8';
+  ctx.lineWidth = 10;
   ctx.lineCap = 'round';
   ctx.beginPath();
   for (let i = 0; i <= 26; i++) {
@@ -604,92 +868,66 @@ function drawMinimap(ctx, state, cx, cy, r) {
     else ctx.lineTo(mp.x, mp.y);
   }
   ctx.stroke();
-
-  // Thin river highlight
-  ctx.strokeStyle = '#92e2ee';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#7ed4ea';
+  ctx.lineWidth = 2.6;
   ctx.stroke();
 
-  // Dashed postal route line from player -> remaining rings -> runway
-  ctx.strokeStyle = 'rgba(255, 224, 118, 0.78)';
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
+  // Dashed postal route lines to both routes when deciding, or active route
   const pp = toMap(p.x, p.z);
-  ctx.moveTo(pp.x, pp.y);
-  for (const ring of state.rings) {
-    if (ring.passed) continue;
-    const rp = toMap(ring.x, ring.z);
+  const routesToDraw = state.routeDecisionOpen ? leg.routes : [activeRoute];
+  for (let ri = 0; ri < routesToDraw.length; ri++) {
+    const rt = routesToDraw[ri];
+    const isSel = rt.id === activeRoute.id;
+    ctx.strokeStyle = isSel ? 'rgba(255, 224, 118, 0.9)' : 'rgba(220, 232, 248, 0.52)';
+    ctx.lineWidth = isSel ? 1.8 : 1.3;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pp.x, pp.y);
+    const rp = toMap(rt.runway.x, rt.runway.z);
     ctx.lineTo(rp.x, rp.y);
-  }
-  const rwp = toMap(rw.x, rw.z);
-  ctx.lineTo(rwp.x, rwp.y);
-  ctx.stroke();
-  ctx.setLineDash([]);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-  // Runway strip rectangle
-  ctx.save();
-  ctx.translate(rwp.x, rwp.y);
-  ctx.rotate(rw.yaw);
-  const rwLenPx = Math.max(16, (rw.length / range) * r);
-  ctx.fillStyle = '#1e2430';
-  ctx.fillRect(-3.5, -rwLenPx * 0.5, 7, rwLenPx);
-  ctx.strokeStyle = '#f2f4f8';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, -rwLenPx * 0.42);
-  ctx.lineTo(0, rwLenPx * 0.42);
-  ctx.stroke();
-  ctx.restore();
+    // Runway strip icon
+    ctx.save();
+    ctx.translate(rp.x, rp.y);
+    ctx.rotate(rt.runway.yaw);
+    const rwLenPx = Math.max(14, (rt.runway.length / range) * r);
+    ctx.fillStyle = '#18202c';
+    ctx.fillRect(-3.2, -rwLenPx * 0.5, 6.4, rwLenPx);
+    ctx.strokeStyle = isSel ? '#ffd862' : '#d0dcf0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -rwLenPx * 0.4);
+    ctx.lineTo(0, rwLenPx * 0.4);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Remaining golden rings on minimap
   for (const ring of state.rings) {
     if (ring.passed) continue;
     const rp = toMap(ring.x, ring.z);
-    ctx.strokeStyle = '#ffd966';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#ffd966';
     ctx.beginPath();
-    ctx.arc(rp.x, rp.y, 6, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(rp.x, rp.y, 4.2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Destination code label (offset right of runway so it never touches the river)
-  ctx.fillStyle = 'rgba(13, 22, 30, 0.75)';
-  ctx.font = `700 9px ${FONT_MONO}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(leg.code, rwp.x + 11, rwp.y - 5);
-  ctx.fillStyle = '#f2faf2';
-  ctx.fillText(leg.code, rwp.x + 10, rwp.y - 6);
+  // Player aircraft white silhouette icon
+  drawSmallAirplaneIcon(ctx, pp.x, pp.y, 1.05, '#ffffff', p.yaw);
 
-  // Player aircraft heading arrow
-  ctx.save();
-  ctx.translate(pp.x, pp.y);
-  ctx.rotate(p.yaw);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(0, -9);
-  ctx.lineTo(6.5, 7);
-  ctx.lineTo(0, 3.5);
-  ctx.lineTo(-6.5, 7);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#111824';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
   ctx.restore();
 
-  ctx.restore(); // end clip
-
-  // Subtle compass tick marks & "N" pill at top
-  ctx.fillStyle = '#1b2330';
+  // Crisp top "N" north compass badge
+  ctx.fillStyle = '#18202e';
   ctx.beginPath();
   ctx.roundRect(cx - 11, cy - r - 11, 22, 16, 4);
   ctx.fill();
-  ctx.strokeStyle = '#8e7e56';
+  ctx.strokeStyle = '#9c8a5c';
   ctx.lineWidth = 1.2;
   ctx.stroke();
-  ctx.fillStyle = '#f8f0d8';
+  ctx.fillStyle = '#f8ecc8';
   ctx.font = `700 10px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -698,101 +936,192 @@ function drawMinimap(ctx, state, cx, cy, r) {
   ctx.restore();
 }
 
-// Complete bottom matte-black cockpit instrument console
+// Bottom aviation console with 3 backlit analog dials, SPD/ALT/HDG/FUEL,
+// THROTTLE with BEST 62% marker, WHEELS/WING/TAIL lamps, and circular minimap!
 function drawBottomConsole(ctx, state, width, height) {
   const p = state.plane;
-  const panelH = 104;
+  const panelH = 92;
   const topY = height - panelH;
 
-  // Beveled dark charcoal console hull
-  const grad = ctx.createLinearGradient(0, topY - 12, 0, height);
-  grad.addColorStop(0, '#1e2430');
-  grad.addColorStop(0.22, '#141821');
-  grad.addColorStop(1, '#0c0f15');
+  // Sculpted matte-charcoal console hull (matches mock-v4 clean low profile!)
+  const grad = ctx.createLinearGradient(0, topY - 16, 0, height);
+  grad.addColorStop(0, '#222936');
+  grad.addColorStop(0.24, '#141923');
+  grad.addColorStop(1, '#0b0e14');
   ctx.fillStyle = grad;
 
   ctx.beginPath();
   ctx.moveTo(0, height);
   ctx.lineTo(0, topY - 14);
-  ctx.lineTo(298, topY - 14);
-  ctx.lineTo(318, topY + 2);
-  ctx.lineTo(width - 210, topY + 2);
-  ctx.lineTo(width - 184, topY + 26);
+  ctx.lineTo(282, topY - 14);
+  ctx.lineTo(300, topY + 2);
+  ctx.lineTo(width - 196, topY + 2);
+  ctx.lineTo(width - 172, topY + 26);
   ctx.lineTo(width, topY + 26);
   ctx.lineTo(width, height);
   ctx.closePath();
   ctx.fill();
 
-  // Crisp top bezel highlight
-  ctx.strokeStyle = 'rgba(150, 174, 206, 0.28)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(154, 178, 210, 0.28)';
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.moveTo(0, topY - 14);
-  ctx.lineTo(298, topY - 14);
-  ctx.lineTo(318, topY + 2);
-  ctx.lineTo(width - 210, topY + 2);
+  ctx.lineTo(282, topY - 14);
+  ctx.lineTo(300, topY + 2);
+  ctx.lineTo(width - 196, topY + 2);
   ctx.stroke();
 
-  // Left: 3 analog round dials (Airspeed, Altitude, Attitude Horizon)
+  // Left: 3 round backlit analog dials (RPM x100, Attitude Horizon, VERT climb/sink)
   const spdKmh = Math.round(p.speed * 3.6);
   const altM = Math.max(0, Math.round(p.y));
   const hdg = ((Math.round((p.yaw * 180) / Math.PI) % 360) + 360) % 360;
+  const rpmNorm = clamp((p.rpm - 600) / 2600, 0, 1);
+  const vertNorm = clamp((p.vy + 15) / 30, 0, 1);
 
-  drawAnalogDial(ctx, 56, height - 56, 39, 'AIRSPEED', 'x100 KM/H', spdKmh / 240, 12);
-  drawAnalogDial(ctx, 148, height - 56, 39, 'ALTITUDE', 'M', (altM % 500) / 500, 10, altM / 1000);
-  drawAttitudeDial(ctx, 240, height - 56, 41, p.pitch, p.roll);
+  drawAnalogDial(ctx, 50, height - 50, 38, 'RPM', 'x100', rpmNorm, 12, { coloredArc: true });
+  drawAttitudeDial(ctx, 140, height - 52, 41, p.pitch, p.roll);
+  drawAnalogDial(ctx, 230, height - 50, 38, 'VERT', 'M/S', vertNorm, 10, { coloredArc: false });
 
-  // Center: 5 crisp digital telemetry bays
-  const bayY = topY + 12;
-  const bayH = 82;
-  drawDigitalBay(ctx, 326, bayY, 108, bayH, 'SPD', String(spdKmh), 'KM/H');
-  drawDigitalBay(ctx, 442, bayY, 104, bayH, 'ALT', String(altM), 'M');
-  drawDigitalBay(ctx, 554, bayY, 104, bayH, 'HDG', `${String(hdg).padStart(3, '0')}°`, '');
-  drawDigitalBay(ctx, 666, bayY, 118, bayH, 'FUEL', p.fuel.toFixed(1), 'L', {
-    kind: 'fuel',
-    ratio: p.fuel / p.fuelMax,
-  });
-  drawDigitalBay(ctx, 792, bayY, 118, bayH, 'THROTTLE', `${Math.round(p.throttle * 100)}%`, '', {
-    kind: 'throttle',
-    ratio: p.throttle,
-  });
+  // Center Telemetry Block (clean horizontal divider layout matching mock-v4)
+  const bayY = topY + 14;
+  const drawTelemetryCol = (x, label, value, unit, extra = null) => {
+    ctx.fillStyle = '#8d9db6';
+    ctx.font = `700 11px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(label, x, bayY);
 
-  // Status lamps bay: WHEELS, WING, TAIL
-  ctx.fillStyle = '#121822';
-  ctx.beginPath();
-  ctx.roundRect(920, bayY, 174, bayH, 8);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(130, 152, 184, 0.22)';
+    ctx.fillStyle = '#f8fbff';
+    ctx.font = `700 28px ${FONT_MONO}`;
+    ctx.textBaseline = 'top';
+    const valX = extra === 'fuel' ? x + 22 : x;
+    if (extra === 'fuel') {
+      drawFuelDropIcon(ctx, x + 9, bayY + 34, 1.05, '#38a8f0');
+    }
+    ctx.fillText(value, valX, bayY + 18);
+
+    if (unit) {
+      const vw = ctx.measureText(value).width;
+      ctx.fillStyle = '#8b9cb6';
+      ctx.font = `700 11px ${FONT_MONO}`;
+      ctx.fillText(unit, valX + vw + 5, bayY + 34);
+    }
+  };
+
+  drawTelemetryCol(316, 'SPD', String(spdKmh), 'KM/H');
+  drawTelemetryCol(424, 'ALT', String(altM), 'M');
+
+  // HDG column with small compass heading arc above digits
+  drawTelemetryCol(514, 'HDG', `${String(hdg).padStart(3, '0')}°`, '');
+  ctx.strokeStyle = 'rgba(154, 178, 210, 0.35)';
   ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(566, bayY + 16, 18, Math.PI * 1.15, Math.PI * 1.85);
+  ctx.stroke();
+  ctx.fillStyle = '#f8c852';
+  ctx.beginPath();
+  ctx.arc(566, bayY - 1, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawTelemetryCol(604, 'FUEL', p.fuel.toFixed(1), 'L', 'fuel');
+
+  // Vertical subtle divider before Throttle & Lamps
+  ctx.strokeStyle = 'rgba(130, 154, 188, 0.2)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(702, bayY + 2);
+  ctx.lineTo(702, height - 14);
   ctx.stroke();
 
-  drawStatusLamp(ctx, 954, bayY + 34, 'WHEELS', p.gearOk ? 'ok' : 'err');
-  drawStatusLamp(ctx, 1008, bayY + 34, 'WING', !p.wingOk ? 'err' : p.stallWarning ? 'warn' : 'ok');
-  drawStatusLamp(ctx, 1062, bayY + 34, 'TAIL', p.tailOk ? 'ok' : 'err');
+  // THROTTLE bay with BEST 62% economy notch & crisp percentage
+  const thrX = 716;
+  const thrBarW = 114;
+  const thrBarH = 14;
+  const thrBarY = bayY + 24;
+
+  ctx.fillStyle = '#8d9db6';
+  ctx.font = `700 11px ${FONT_MONO}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText('THROTTLE', thrX, bayY);
+
+  // Track background
+  ctx.fillStyle = '#222b3a';
+  ctx.beginPath();
+  ctx.roundRect(thrX, thrBarY, thrBarW, thrBarH, 3);
+  ctx.fill();
+
+  // Active golden throttle fill
+  const fillW = Math.round(clamp(p.throttle, 0, 1) * thrBarW);
+  const thrGrad = ctx.createLinearGradient(thrX, 0, thrX + thrBarW, 0);
+  thrGrad.addColorStop(0, '#e69f2e');
+  thrGrad.addColorStop(0.65, '#f6c84c');
+  thrGrad.addColorStop(1, '#ef6a48');
+  ctx.fillStyle = thrGrad;
+  if (fillW > 2) {
+    ctx.beginPath();
+    ctx.roundRect(thrX, thrBarY, fillW, thrBarH, 3);
+    ctx.fill();
+  }
+
+  // Crisp white BEST 62% marker notch + downward caret + label
+  const bestX = thrX + Math.round(BEST_THROTTLE * thrBarW);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(bestX - 1.5, thrBarY - 5, 3, thrBarH + 10);
+
+  ctx.fillStyle = p.ecoCruise ? '#7cf0a2' : '#d8e4f6';
+  ctx.font = `700 9px ${FONT_MONO}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText('BEST 62%', bestX, thrBarY + thrBarH + 7);
+
+  // Throttle numeric %
+  ctx.fillStyle = '#f8fbff';
+  ctx.font = `700 19px ${FONT_MONO}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${Math.round(p.throttle * 100)}%`, thrX + thrBarW + 10, thrBarY + thrBarH * 0.5 + 1);
+
+  // Status Lamps bay: WHEELS, WING, TAIL
+  const lampBoxX = 892;
+  ctx.fillStyle = 'rgba(11, 16, 26, 0.72)';
+  ctx.beginPath();
+  ctx.roundRect(lampBoxX, bayY + 14, 186, 36, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(130, 152, 184, 0.2)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  drawCompactLamp(ctx, lampBoxX + 14, bayY + 32, 'WHEELS', p.gearOk ? 'ok' : 'err');
+  drawCompactLamp(ctx, lampBoxX + 82, bayY + 32, 'WING', !p.wingOk ? 'err' : p.stallWarning ? 'warn' : 'ok');
+  drawCompactLamp(ctx, lampBoxX + 136, bayY + 32, 'TAIL', p.tailOk ? 'ok' : 'err');
 
   // Far right: circular topographic minimap
-  drawMinimap(ctx, state, width - 92, height - 88, 72);
+  drawMinimap(ctx, state, width - 86, height - 86, 72);
 }
 
-// Compact quiet keycap controls legend (clears cockpit A-pillar & center compass strut)
+// Compact quiet keycap controls legend (clears top-left brand, route card, and cockpit A-pillars)
 function drawControlsHint(ctx, state) {
   if (state.mode !== 'playing') return;
   const isCockpit = state.cameraMode === 'cockpit';
-  const x = isCockpit ? 156 : 16;
-  const y = 66;
+  // Hide top-left pill while parchment decision card is open so chase frame stays clean & uncluttered like mock-v4
+  if (!isCockpit && state.routeDecisionOpen) return;
+
+  const x = isCockpit ? 156 : 18;
+  const y = isCockpit ? 88 : 92;
   const viewTag = isCockpit ? 'COCKPIT' : 'CHASE';
   const flapTag = state.plane.flaps ? 'FLAPS ON' : 'FLAPS OFF';
   const text = isCockpit
     ? `W/S Pitch · A/D Bank · Shift/Ctrl Thr · C ${viewTag} · G ${flapTag}`
-    : `W/S Pitch  ·  A/D Bank  ·  Shift/Ctrl Throttle  ·  C View (${viewTag})  ·  G ${flapTag}`;
+    : `W/S Pitch · A/D Bank · Shift/Ctrl Throttle · 1/2 Route · C ${viewTag} · G ${flapTag}`;
 
   ctx.font = `600 11px ${FONT_MONO}`;
   const tw = ctx.measureText(text).width;
-  ctx.fillStyle = 'rgba(13, 21, 38, 0.62)';
+  ctx.fillStyle = 'rgba(13, 21, 38, 0.68)';
   ctx.beginPath();
   ctx.roundRect(x, y, tw + 20, 24, 6);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(176, 198, 232, 0.2)';
+  ctx.strokeStyle = 'rgba(176, 198, 232, 0.22)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
@@ -802,8 +1131,8 @@ function drawControlsHint(ctx, state) {
   ctx.fillText(text, x + 10, y + 12);
 }
 
-// Transient status banner (ring cleared, stall alert, camera switch)
 function drawTransientBanner(ctx, state, width) {
+  if (state.mode !== 'playing') return;
   let msg = '';
   let isWarn = false;
   if (state.plane.stallWarning && state.mode === 'playing') {
@@ -814,68 +1143,72 @@ function drawTransientBanner(ctx, state, width) {
   }
   if (!msg) return;
 
-  ctx.font = `700 13px ${FONT_MONO}`;
+  ctx.font = `700 12px ${FONT_MONO}`;
   const tw = ctx.measureText(msg).width;
-  const bw = tw + 32;
+  const bw = tw + 30;
   const bx = (width - bw) * 0.5;
-  const by = 66;
+  const by = 58;
 
-  ctx.fillStyle = isWarn ? 'rgba(168, 38, 30, 0.88)' : 'rgba(16, 26, 46, 0.84)';
+  ctx.fillStyle = isWarn ? 'rgba(168, 38, 30, 0.9)' : 'rgba(14, 22, 42, 0.86)';
   ctx.beginPath();
-  ctx.roundRect(bx, by, bw, 30, 8);
+  ctx.roundRect(bx, by, bw, 28, 8);
   ctx.fill();
   ctx.strokeStyle = isWarn ? '#ff9886' : '#f2c458';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
   ctx.fillStyle = isWarn ? '#fff2ee' : '#ffebb0';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(msg, width * 0.5, by + 15);
+  ctx.fillText(msg, width * 0.5, by + 14.5);
 }
 
-// Live Title Screen overlay — sits in calm upper sky above the cruising bush plane
-function drawTitleOverlay(ctx, state, width, height) {
+// Live Title Screen overlay sitting calmly in the indigo upper sky above the cruising bush plane
+function drawTitleOverlay(ctx, state, width) {
   const cx = width * 0.5;
-
-  // Quiet translucent navy band behind headline only (leaves the entire dawn valley & plane bright & alive!)
-  const cardW = 540;
-  const cardH = 228;
+  const cardW = 556;
+  const cardH = 232;
   const cardX = cx - cardW * 0.5;
   const cardY = 82;
 
-  ctx.fillStyle = 'rgba(13, 21, 38, 0.72)';
+  ctx.save();
+  ctx.shadowColor = 'rgba(8, 12, 26, 0.48)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  ctx.fillStyle = 'rgba(13, 20, 40, 0.78)';
   ctx.beginPath();
   ctx.roundRect(cardX, cardY, cardW, cardH, 16);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(248, 200, 82, 0.34)';
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(248, 200, 82, 0.42)';
   ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 16);
   ctx.stroke();
 
-  // Mountain crest icon centered above wordmark
-  drawMountainEmblem(ctx, cx - 22, cardY + 18);
+  drawMountainEmblem(ctx, cx - 21, cardY + 18);
 
-  // Title wordmark
   ctx.fillStyle = '#f8cb58';
-  ctx.font = `700 52px ${FONT_UI}`;
+  ctx.font = `800 50px ${FONT_UI}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText('DAWNPOST', cx, cardY + 50);
+  ctx.fillText('DAWNPOST', cx, cardY + 48);
 
-  // Plain, specific subtitle
   ctx.fillStyle = '#dce6f6';
-  ctx.font = `500 15px ${FONT_UI}`;
-  ctx.fillText('Alpine mail runs across dawn valleys — thread golden rings and land on strip', cx, cardY + 112);
+  ctx.font = `500 14px ${FONT_UI}`;
+  ctx.fillText('Choose safe or risky alpine mail routes — manage fuel and land on strip', cx, cardY + 110);
 
-  // 3 selectable route leg chips
-  const chipW = 152;
+  // 3 selectable legs
+  const chipW = 158;
   const chipGap = 12;
   const startX = cx - (chipW * 3 + chipGap * 2) * 0.5;
-  const chipY = cardY + 144;
+  const chipY = cardY + 142;
+  const labels = ['1. KELDA VALLEY', '2. KELDA / LIGHT', '3. FROSTHAVEN'];
   for (let i = 0; i < LEGS.length; i++) {
     const active = i === state.legIndex;
     const x = startX + i * (chipW + chipGap);
-    ctx.fillStyle = active ? 'rgba(248, 200, 82, 0.22)' : 'rgba(255, 255, 255, 0.06)';
+    ctx.fillStyle = active ? 'rgba(248, 200, 82, 0.24)' : 'rgba(255, 255, 255, 0.06)';
     ctx.beginPath();
     ctx.roundRect(x, chipY, chipW, 28, 8);
     ctx.fill();
@@ -887,11 +1220,11 @@ function drawTitleOverlay(ctx, state, width, height) {
     ctx.font = `700 11px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`${i + 1}. ${LEGS[i].code}`, x + chipW * 0.5, chipY + 14);
+    ctx.fillText(labels[i], x + chipW * 0.5, chipY + 14);
   }
 
-  // Primary CTA button (Enter to Fly)
-  const btnW = 248;
+  // Primary CTA button
+  const btnW = 252;
   const btnH = 40;
   const btnX = cx - btnW * 0.5;
   const btnY = cardY + 182;
@@ -902,31 +1235,28 @@ function drawTitleOverlay(ctx, state, width, height) {
   ctx.fill();
 
   ctx.fillStyle = '#121826';
-  ctx.font = `700 15px ${FONT_UI}`;
+  ctx.font = `800 15px ${FONT_UI}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('PRESS ENTER TO LAUNCH', cx, btnY + btnH * 0.5);
 
-  // Quiet controls bar tucked neatly below the title card (keeps lower dawn valley & plane 100% clear)
-  const tip = 'Keys 1-3 Select Route  ·  W/S Pitch  ·  A/D Bank  ·  Shift/Ctrl Throttle  ·  C Cockpit View';
+  const tip = 'Keys 1/2 Choose Route  ·  W/S Pitch  ·  A/D Bank  ·  Shift/Ctrl Throttle (Best 62%)  ·  C Cockpit Yoke';
   ctx.font = `600 11px ${FONT_MONO}`;
   const tw = ctx.measureText(tip).width;
   const tipY = cardY + cardH + 12;
-  ctx.fillStyle = 'rgba(13, 21, 38, 0.72)';
+  ctx.fillStyle = 'rgba(13, 21, 38, 0.76)';
   ctx.beginPath();
   ctx.roundRect(cx - tw * 0.5 - 14, tipY, tw + 28, 24, 8);
   ctx.fill();
   ctx.strokeStyle = 'rgba(180, 200, 232, 0.22)';
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = '#d8e4f6';
+  ctx.fillStyle = '#dce6f6';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(tip, cx, tipY + 12);
-  void height;
 }
 
-// Star vector polygon for debrief rating
 function drawStar(ctx, cx, cy, outerR, filled) {
   const innerR = outerR * 0.44;
   ctx.beginPath();
@@ -946,72 +1276,81 @@ function drawStar(ctx, cx, cy, outerR, filled) {
   ctx.stroke();
 }
 
-// Landing Debrief Results Card
-function drawDebriefOverlay(ctx, state, width, height) {
+// Landing Debrief Card
+function drawDebriefOverlay(ctx, state, width) {
   const d = state.debrief;
   if (!d) return;
 
   const cx = width * 0.5;
-  const cardW = 540;
-  const cardH = 356;
+  const cardW = 556;
+  const cardH = 374;
   const x = cx - cardW * 0.5;
-  const y = 64;
+  const y = 72;
 
-  // Crisp matte-navy dispatch debrief card (leaves landed plane visible below/behind)
-  ctx.fillStyle = 'rgba(13, 20, 36, 0.92)';
+  ctx.save();
+  ctx.shadowColor = 'rgba(8, 12, 26, 0.52)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  ctx.fillStyle = 'rgba(13, 20, 38, 0.92)';
   ctx.beginPath();
   ctx.roundRect(x, y, cardW, cardH, 16);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(248, 200, 82, 0.45)';
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(248, 200, 82, 0.48)';
   ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(x, y, cardW, cardH, 16);
   ctx.stroke();
 
-  // Header strip
   ctx.fillStyle = '#4ad47a';
   ctx.font = `700 12px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText('MAIL DELIVERED — DISPATCH CONFIRMED', cx, y + 20);
+  ctx.fillText('MAIL DELIVERED — DISPATCH CONFIRMED', cx, y + 18);
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = `700 28px ${FONT_UI}`;
-  ctx.fillText(d.legName, cx, y + 40);
+  ctx.font = `800 28px ${FONT_UI}`;
+  ctx.fillText(d.legName, cx, y + 38);
 
-  // 3 Stars
-  for (let i = 0; i < 3; i++) {
-    drawStar(ctx, cx + (i - 1) * 52, y + 98, 20, i < d.stars);
+  if (d.routeTag) {
+    ctx.fillStyle = '#9db4d6';
+    ctx.font = `600 11px ${FONT_MONO}`;
+    ctx.fillText(d.routeTag, cx, y + 72);
   }
 
-  // Touchdown rating pill
+  for (let i = 0; i < 3; i++) {
+    drawStar(ctx, cx + (i - 1) * 52, y + 114, 19, i < d.stars);
+  }
+
   ctx.fillStyle = 'rgba(248, 200, 82, 0.16)';
   ctx.beginPath();
-  ctx.roundRect(cx - 104, y + 128, 208, 28, 8);
+  ctx.roundRect(cx - 104, y + 144, 208, 26, 8);
   ctx.fill();
   ctx.strokeStyle = 'rgba(248, 200, 82, 0.48)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
   ctx.fillStyle = '#ffe594';
-  ctx.font = `700 13px ${FONT_MONO}`;
+  ctx.font = `700 12px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(d.grade, cx, y + 142);
+  ctx.fillText(d.grade, cx, y + 157);
 
-  // 2x3 structured telemetry stat grid
   const stats = [
     { label: 'Touchdown Rate', val: `${d.sinkRate.toFixed(1)} m/s` },
     { label: 'Touchdown Speed', val: `${d.touchdownKmh} km/h` },
     { label: 'Centerline Offset', val: `${d.centerOffset.toFixed(1)} m` },
     { label: 'Golden Rings', val: `${d.ringsHit} / ${d.ringsTotal}` },
-    { label: 'Fuel Remaining', val: `${d.fuelLeft.toFixed(1)} L` },
+    { label: 'Fuel + Route Bonus', val: `${d.fuelLeft.toFixed(1)}L (+${d.fuelBonus || 6}L)` },
     { label: 'Postal Score', val: String(d.score) },
   ];
 
-  const colW = 152;
-  const rowH = 58;
+  const colW = 158;
+  const rowH = 56;
   const gapX = 14;
   const gapY = 12;
   const gridX = cx - (colW * 3 + gapX * 2) * 0.5;
-  const gridY = y + 174;
+  const gridY = y + 186;
 
   for (let i = 0; i < stats.length; i++) {
     const col = i % 3;
@@ -1031,23 +1370,22 @@ function drawDebriefOverlay(ctx, state, width, height) {
     ctx.font = `600 11px ${FONT_UI}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(stats[i].label, bx + 12, by + 10);
+    ctx.fillText(stats[i].label, bx + 12, by + 9);
 
     ctx.fillStyle = i === 5 ? '#f8cb58' : '#f4f8ff';
-    ctx.font = `700 18px ${FONT_MONO}`;
+    ctx.font = `700 16px ${FONT_MONO}`;
     ctx.textBaseline = 'bottom';
-    ctx.fillText(stats[i].val, bx + 12, by + rowH - 10);
+    ctx.fillText(stats[i].val, bx + 12, by + rowH - 9);
   }
 
-  // Primary & Secondary actions
-  const btnY = y + 302;
+  const btnY = y + 318;
   const nextLabel = state.legIndex < LEGS.length - 1 ? 'ENTER — NEXT MAIL LEG' : 'ENTER — NEW DAWN TOUR';
   ctx.fillStyle = '#f2be42';
   ctx.beginPath();
   ctx.roundRect(cx - 216, btnY, 224, 40, 10);
   ctx.fill();
   ctx.fillStyle = '#121826';
-  ctx.font = `700 13px ${FONT_UI}`;
+  ctx.font = `800 13px ${FONT_UI}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(nextLabel, cx - 104, btnY + 20);
@@ -1061,15 +1399,13 @@ function drawDebriefOverlay(ctx, state, width, height) {
   ctx.stroke();
   ctx.fillStyle = '#e6eefb';
   ctx.fillText('SPACE — REFLY LEG', cx + 120, btnY + 20);
-
-  void height;
 }
 
 function drawCrashedOrPaused(ctx, state, width, height) {
   if (state.mode !== 'crashed' && state.mode !== 'paused') return;
   const cx = width * 0.5;
   const cy = height * 0.44;
-  ctx.fillStyle = 'rgba(12, 18, 32, 0.86)';
+  ctx.fillStyle = 'rgba(12, 18, 32, 0.88)';
   ctx.beginPath();
   ctx.roundRect(cx - 220, cy - 72, 440, 144, 14);
   ctx.fill();
@@ -1078,7 +1414,7 @@ function drawCrashedOrPaused(ctx, state, width, height) {
   ctx.stroke();
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = `700 24px ${FONT_UI}`;
+  ctx.font = `800 24px ${FONT_UI}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(state.mode === 'crashed' ? 'AIRCRAFT DOWN' : 'FLIGHT PAUSED', cx, cy - 26);
@@ -1087,7 +1423,7 @@ function drawCrashedOrPaused(ctx, state, width, height) {
   ctx.font = `500 14px ${FONT_UI}`;
   ctx.fillText(
     state.mode === 'crashed'
-      ? state.bannerText || 'Touch down smoothly on the asphalt strip'
+      ? state.bannerText || 'Touch down smoothly on a paved airstrip'
       : 'Press P to resume or Space to restart leg',
     cx,
     cy + 8
@@ -1104,19 +1440,19 @@ function drawCrashedOrPaused(ctx, state, width, height) {
 
 export function renderHud(ctx, cam, state, width, height) {
   drawTopBar(ctx, state, width);
-  drawWaypointPill(ctx, cam, state, width, height);
+  drawWaypointPins(ctx, cam, state, width, height);
+  drawRouteDecisionCard(ctx, state);
   drawControlsHint(ctx, state);
   drawTransientBanner(ctx, state, width);
   drawBottomConsole(ctx, state, width, height);
 
   if (state.mode === 'title') {
-    drawTitleOverlay(ctx, state, width, height);
+    drawTitleOverlay(ctx, state, width);
   } else if (state.mode === 'debrief') {
-    drawDebriefOverlay(ctx, state, width, height);
+    drawDebriefOverlay(ctx, state, width);
   } else if (state.mode === 'crashed' || state.mode === 'paused') {
     drawCrashedOrPaused(ctx, state, width, height);
   }
 
-  // Expose active target for debug/telemetry if needed
   void getActiveTarget;
 }

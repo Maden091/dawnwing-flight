@@ -1,4 +1,6 @@
-// 3D math, camera projection, near-plane polygon clipping, and dawn flat lighting
+// 3D math, camera projection, near-plane polygon clipping, and Blender-style
+// smooth dawn lighting (directional sun + sky/ground hemisphere + rim light +
+// per-facet soft gradient shading + atmospheric depth fog).
 
 export function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -51,7 +53,7 @@ export function norm3(v) {
   return { x: v.x / l, y: v.y / l, z: v.z / l };
 }
 
-// Build orthonormal basis from yaw (0 = +Z north), pitch (+ = nose up), roll (+ = right wing down)
+// Orthonormal aircraft basis from yaw (0 = +Z north), pitch (+ = nose up), roll (+ = right wing down)
 export function basisFromEuler(yaw, pitch, roll) {
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);
@@ -60,23 +62,18 @@ export function basisFromEuler(yaw, pitch, roll) {
   const cr = Math.cos(roll);
   const sr = Math.sin(roll);
 
-  // Forward vector: yaw around Y, then pitch up
   const forward = {
     x: sy * cp,
     y: sp,
     z: cy * cp,
   };
-
-  // Unrolled right vector (+X when yaw=0)
   const right0 = { x: cy, y: 0, z: -sy };
-  // Unrolled up vector
   const up0 = {
     x: -sy * sp,
     y: cp,
     z: -cy * sp,
   };
 
-  // Apply roll around forward axis (positive roll banks right wing down -> right tilts toward -up0)
   const right = {
     x: right0.x * cr - up0.x * sr,
     y: right0.y * cr - up0.y * sr,
@@ -91,7 +88,6 @@ export function basisFromEuler(yaw, pitch, roll) {
   return { right, up, forward };
 }
 
-// Camera from eye, target, and up hint
 export function makeCamera(eye, target, upHint, fovDeg, width, height) {
   const forward = norm3(sub3(target, eye));
   const right = norm3(cross3(upHint, forward));
@@ -108,8 +104,8 @@ export function makeCamera(eye, target, upHint, fovDeg, width, height) {
     cy: height * 0.5,
     width,
     height,
-    near: 1.2,
-    far: 9500,
+    near: 1.0,
+    far: 10500,
   };
 }
 
@@ -191,29 +187,27 @@ export function mixRgb(a, b, t) {
   ];
 }
 
-// Dawn directional + hemisphere + atmospheric fog shading
-export function shadeDawnFace(baseRgb, normal, dist, opts = {}) {
-  const sunDir = opts.sunDir || { x: 0.42, y: 0.24, z: 0.87 };
-  // Secondary camera-side dawn bounce so camera-facing facets stay vivid and sculpted
-  const keyDir = { x: -0.42, y: 0.54, z: -0.73 };
-  const sunCol = opts.sunCol || [255, 214, 162];
-  const skyCol = opts.skyCol || [164, 144, 216];
-  const gndCol = opts.gndCol || [118, 102, 108];
-  const fogCol = opts.fogCol || [236, 174, 174];
-  const fogStart = opts.fogStart ?? 850;
+// Compute RGB tuple for Blender-style dawn shading (directional sun + sky/ground hemi + golden rim + depth haze)
+export function shadeDawnRgb(baseRgb, normal, dist, opts = {}) {
+  const sunDir = opts.sunDir || { x: 0.44, y: 0.22, z: 0.87 };
+  const keyDir = { x: -0.36, y: 0.58, z: -0.73 };
+  const sunCol = opts.sunCol || [255, 208, 146];
+  const skyCol = opts.skyCol || [152, 136, 212];
+  const gndCol = opts.gndCol || [96, 86, 102];
+  const fogCol = opts.fogCol || [232, 158, 166];
+  const fogStart = opts.fogStart ?? 780;
   const fogEnd = opts.fogEnd ?? 6400;
   const fogScale = opts.fogScale ?? 1.0;
 
   if (opts.isCloud) {
-    // Luminous dawn-lit clouds: rosy lavender top, glowing peach-apricot underside
     const upT = clamp(normal.y * 0.5 + 0.5, 0, 1);
     const sunT = clamp(dot3(normal, sunDir) * 0.5 + 0.5, 0, 1);
-    const botCol = [255, 194, 168];
-    const topCol = [214, 156, 198];
-    let r = lerp(botCol[0], topCol[0], upT) * (0.9 + 0.14 * sunT);
-    let g = lerp(botCol[1], topCol[1], upT) * (0.88 + 0.14 * sunT);
-    let b = lerp(botCol[2], topCol[2], upT) * (0.92 + 0.1 * sunT);
-    return rgbToCss(r, g, b, opts.alpha ?? 0.94);
+    const botCol = [255, 196, 162];
+    const topCol = [208, 148, 198];
+    const r = lerp(botCol[0], topCol[0], upT) * (0.88 + 0.18 * sunT);
+    const g = lerp(botCol[1], topCol[1], upT) * (0.86 + 0.16 * sunT);
+    const b = lerp(botCol[2], topCol[2], upT) * (0.9 + 0.12 * sunT);
+    return [r, g, b];
   }
 
   const ndl = dot3(normal, sunDir);
@@ -226,42 +220,71 @@ export function shadeDawnFace(baseRgb, normal, dist, opts = {}) {
   const ambG = lerp(gndCol[1], skyCol[1], hemiT) / 255;
   const ambB = lerp(gndCol[2], skyCol[2], hemiT) / 255;
 
-  const sunStr = opts.sunStrength ?? 0.95;
-  const keyStr = opts.keyStrength ?? 0.42;
-  const ambStr = opts.ambStrength ?? 0.62;
-  const rim = Math.pow(clamp(1 - Math.abs(normal.y), 0, 1), 2) * wrap * 0.18;
+  const sunStr = opts.sunStrength ?? 0.98;
+  const keyStr = opts.keyStrength ?? 0.36;
+  const ambStr = opts.ambStrength ?? 0.58;
+  // Warm golden dawn rim light on grazing ridges & wings
+  const rimFactor = Math.pow(clamp(1 - Math.abs(normal.y), 0, 1), 1.8) * Math.pow(wrap, 1.4);
+  const rimStr = opts.rimStrength ?? 0.24;
 
-  let r = baseRgb[0] * (ambR * ambStr + (sunCol[0] / 255) * (diff * sunStr + ndKey * keyStr + rim));
-  let g = baseRgb[1] * (ambG * ambStr + (sunCol[1] / 255) * (diff * sunStr + ndKey * keyStr + rim));
-  let b = baseRgb[2] * (ambB * ambStr + (sunCol[2] / 255) * (diff * sunStr + ndKey * keyStr + rim));
+  let r = baseRgb[0] * (ambR * ambStr + (sunCol[0] / 255) * (diff * sunStr + ndKey * keyStr)) + sunCol[0] * rimFactor * rimStr * 0.42;
+  let g = baseRgb[1] * (ambG * ambStr + (sunCol[1] / 255) * (diff * sunStr + ndKey * keyStr)) + sunCol[1] * rimFactor * rimStr * 0.32;
+  let b = baseRgb[2] * (ambB * ambStr + (sunCol[2] / 255) * (diff * sunStr + ndKey * keyStr)) + sunCol[2] * rimFactor * rimStr * 0.22;
 
   if (opts.isSnow) {
-    // Crisp dawn-pink/white snow peak contrast
-    const snowLit = 0.78 + 0.24 * Math.max(diff, ndKey);
-    r = baseRgb[0] * snowLit + 12;
-    g = baseRgb[1] * snowLit + 4;
-    b = baseRgb[2] * snowLit + 8;
+    // Sculpted alpine snow: luminous blush-gold on sunlit side, soft lavender-blue in shadow
+    const lit = clamp(diff * 0.72 + ndKey * 0.28 + rimFactor * 0.25, 0, 1);
+    const shadowTint = [166, 152, 206];
+    const litTint = [255, 238, 230];
+    r = lerp(shadowTint[0], litTint[0], 0.35 + lit * 0.65);
+    g = lerp(shadowTint[1], litTint[1], 0.35 + lit * 0.65);
+    b = lerp(shadowTint[2], litTint[2], 0.35 + lit * 0.65);
   } else if (opts.isWater) {
-    // Bright turquoise glacial water catching golden horizon sky sheen
-    r = baseRgb[0] * 0.96 + 18;
-    g = baseRgb[1] * 1.04 + 12;
-    b = baseRgb[2] * 1.06 + 8;
+    // Rich cerulean-turquoise glacial river reflecting golden horizon sheen
+    const sheen = clamp(wrap * 0.55 + ndKey * 0.25, 0, 1);
+    r = lerp(baseRgb[0] * 0.78, 168, sheen * 0.35);
+    g = lerp(baseRgb[1] * 0.96, 224, sheen * 0.28);
+    b = lerp(baseRgb[2] * 1.04, 240, sheen * 0.22);
   } else if (opts.emissive) {
-    r = r * 0.2 + baseRgb[0] * 0.96;
-    g = g * 0.2 + baseRgb[1] * 0.96;
-    b = b * 0.2 + baseRgb[2] * 0.96;
+    r = r * 0.16 + baseRgb[0] * 0.98;
+    g = g * 0.16 + baseRgb[1] * 0.98;
+    b = b * 0.16 + baseRgb[2] * 0.98;
   }
 
-  // Distance atmospheric haze toward dawn horizon lavender-peach
+  // Soft distance atmospheric haze blending seamlessly into dawn horizon
   if (fogScale > 0 && dist > fogStart) {
-    const f = clamp((dist - fogStart) / (fogEnd - fogStart), 0, 0.78) * fogScale;
-    const fSmooth = f * (0.72 + 0.28 * f);
+    const f = clamp((dist - fogStart) / (fogEnd - fogStart), 0, 0.82) * fogScale;
+    const fSmooth = f * f * (3 - 2 * f) * 0.55 + f * 0.45;
     r = lerp(r, fogCol[0], fSmooth);
     g = lerp(g, fogCol[1], fSmooth);
     b = lerp(b, fogCol[2], fSmooth);
   }
 
+  return [clamp(r, 0, 255), clamp(g, 0, 255), clamp(b, 0, 255)];
+}
+
+export function shadeDawnFace(baseRgb, normal, dist, opts = {}) {
+  const [r, g, b] = shadeDawnRgb(baseRgb, normal, dist, opts);
   return rgbToCss(r, g, b, opts.alpha ?? 1);
+}
+
+// Compute subtle top-to-bottom smooth gradient pair for Blender-like soft polygon shading
+export function makeFacetGradientPair(rgb, shadeBoost = 0.08, alpha = 1) {
+  const hi = [
+    clamp(rgb[0] * (1 + shadeBoost) + 7, 0, 255),
+    clamp(rgb[1] * (1 + shadeBoost * 0.92) + 5, 0, 255),
+    clamp(rgb[2] * (1 + shadeBoost * 0.8) + 4, 0, 255),
+  ];
+  const lo = [
+    clamp(rgb[0] * (1 - shadeBoost * 1.15) - 5, 0, 255),
+    clamp(rgb[1] * (1 - shadeBoost * 1.05) - 4, 0, 255),
+    clamp(rgb[2] * (1 - shadeBoost * 0.85) - 2, 0, 255),
+  ];
+  return {
+    hiCss: rgbToCss(hi[0], hi[1], hi[2], alpha),
+    midCss: rgbToCss(rgb[0], rgb[1], rgb[2], alpha),
+    loCss: rgbToCss(lo[0], lo[1], lo[2], alpha),
+  };
 }
 
 // Deterministic hash for procedural placement

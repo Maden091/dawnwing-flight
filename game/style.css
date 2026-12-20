@@ -34,7 +34,8 @@ body {
   width: min(100vw, calc(100vh * 16 / 9));
   height: min(100vh, calc(100vw * 9 / 16));
   aspect-ratio: 16 / 9;
-  background: #141b36;
+  background: #131742;
   cursor: crosshair;
+  image-rendering: auto;
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
 }

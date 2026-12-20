@@ -1,7 +1,9 @@
-// Browser bootstrap for DAWNPOST: responsive 1280x720 canvas, keyboard & mouse flight controls,
-// Web Audio unlock, and fixed-step requestAnimationFrame loop.
+// Browser bootstrap for DAWNPOST v4: HiDPI antialiased 1280x720 canvas (devicePixelRatio cap 2),
+// keyboard & mouse flight controls, interactive Route Decision Card (press 1 or 2 or click),
+// cockpit yoke toggle (C), Web Audio unlock, and fixed-step requestAnimationFrame loop.
 
-import { createGameState, resetLeg, stepGame, toggleCamera, renderFrame } from './engine.js';
+import { createGameState, resetLeg, selectRoute, stepGame, toggleCamera, renderFrame } from './engine.js';
+import { ROUTE_CARD_BOUNDS } from './hud.js';
 import { LEGS } from './world.js';
 import { createAudio } from './audio.js';
 
@@ -9,15 +11,20 @@ const LOGICAL_W = 1280;
 const LOGICAL_H = 720;
 
 const canvas = document.getElementById('game-canvas');
-const ctx = canvas.getContext('2d');
-const state = createGameState(0, 'title');
+const ctx = canvas.getContext('2d', { alpha: false });
+const state = createGameState(1, 'title');
 const audio = createAudio();
+
+// Expose clean hook for deterministic browser screenshot capture without affecting normal play
+window.__DAWNPOST__ = { state, resetLeg, selectRoute, stepGame, toggleCamera, render: () => renderFrame(ctx, state, LOGICAL_W, LOGICAL_H) };
 
 function resizeCanvas() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(LOGICAL_W * dpr);
   canvas.height = Math.round(LOGICAL_H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 }
 
 resizeCanvas();
@@ -38,7 +45,7 @@ function setKey(code, down) {
 
 window.addEventListener('keydown', (e) => {
   audio.unlock();
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
     e.preventDefault();
   }
 
@@ -69,6 +76,23 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Digit1') resetLeg(state, 0, 'title');
     if (e.code === 'Digit2') resetLeg(state, 1, 'title');
     if (e.code === 'Digit3') resetLeg(state, 2, 'title');
+    return;
+  }
+
+  // Interactive route choice while flying: press 1 (Kelda Strip +6L safe) or 2 (The Light +9L risky)
+  if (state.mode === 'playing' && !e.repeat) {
+    if (e.code === 'Digit1') {
+      selectRoute(state, 0);
+      return;
+    }
+    if (e.code === 'Digit2') {
+      selectRoute(state, 1);
+      return;
+    }
+    if (e.code === 'Tab') {
+      state.routeDecisionOpen = !state.routeDecisionOpen;
+      return;
+    }
   }
 
   if (e.code === 'KeyC' && !e.repeat) {
@@ -102,7 +126,6 @@ window.addEventListener('keyup', (e) => {
   setKey(e.code, false);
 });
 
-// Mouse click buttons (Title launch / route select, Debrief continue, Top-bar pause) + drag yoke steering
 function canvasCoords(e) {
   const rect = canvas.getBoundingClientRect();
   return {
@@ -117,17 +140,16 @@ canvas.addEventListener('pointerdown', (e) => {
   audio.unlock();
   const pt = canvasCoords(e);
 
-  // Top-right pause icon click
-  if (pt.y <= 52 && pt.x >= LOGICAL_W - 44 && (state.mode === 'playing' || state.mode === 'paused')) {
+  // Top-right pause button click
+  if (pt.y >= 12 && pt.y <= 58 && pt.x >= LOGICAL_W - 60 && (state.mode === 'playing' || state.mode === 'paused')) {
     state.mode = state.mode === 'playing' ? 'paused' : 'playing';
     return;
   }
 
   if (state.mode === 'title') {
-    // Route leg chip clicks
-    const chipY = 82 + 144;
+    const chipY = 82 + 142;
     if (pt.y >= chipY && pt.y <= chipY + 30) {
-      const chipW = 152;
+      const chipW = 158;
       const chipGap = 12;
       const startX = LOGICAL_W * 0.5 - (chipW * 3 + chipGap * 2) * 0.5;
       for (let i = 0; i < LEGS.length; i++) {
@@ -138,7 +160,6 @@ canvas.addEventListener('pointerdown', (e) => {
         }
       }
     }
-    // Launch button click (or anywhere on card CTA)
     resetLeg(state, state.legIndex, 'playing');
     return;
   }
@@ -157,19 +178,34 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
+  // Clickable Route Decision Card options (1 Kelda Strip / 2 The Light)
+  if (state.mode === 'playing' && state.cameraMode === 'chase' && state.routeDecisionOpen) {
+    const rc = ROUTE_CARD_BOUNDS;
+    if (pt.x >= rc.x + 10 && pt.x <= rc.x + rc.w - 10) {
+      if (pt.y >= rc.opt1Y && pt.y <= rc.opt1Y + rc.optH) {
+        selectRoute(state, 0);
+        return;
+      }
+      if (pt.y >= rc.opt2Y && pt.y <= rc.opt2Y + rc.optH) {
+        selectRoute(state, 1);
+        return;
+      }
+    }
+  }
+
   if (state.mode === 'playing') {
     draggingYoke = true;
     state.input.mouseActive = true;
-    state.input.mouseX = ((pt.x / LOGICAL_W) - 0.5) * 2;
-    state.input.mouseY = ((pt.y / LOGICAL_H) - 0.5) * 2;
+    state.input.mouseX = (pt.x / LOGICAL_W - 0.5) * 2;
+    state.input.mouseY = (pt.y / LOGICAL_H - 0.5) * 2;
   }
 });
 
 window.addEventListener('pointermove', (e) => {
   if (!draggingYoke || state.mode !== 'playing') return;
   const pt = canvasCoords(e);
-  state.input.mouseX = ((pt.x / LOGICAL_W) - 0.5) * 2;
-  state.input.mouseY = ((pt.y / LOGICAL_H) - 0.5) * 2;
+  state.input.mouseX = (pt.x / LOGICAL_W - 0.5) * 2;
+  state.input.mouseY = (pt.y / LOGICAL_H - 0.5) * 2;
 });
 
 window.addEventListener('pointerup', () => {
@@ -179,16 +215,15 @@ window.addEventListener('pointerup', () => {
   state.input.mouseY = 0;
 });
 
-// Main animation loop
 let lastTs = performance.now();
 function loop(ts) {
-  const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-  lastTs = ts;
-
-  stepGame(state, dt);
-  audio.update(state);
-  renderFrame(ctx, state, LOGICAL_W, LOGICAL_H);
-
+  if (!window.__DAWNPOST_FROZEN__) {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+    stepGame(state, dt);
+    audio.update(state);
+    renderFrame(ctx, state, LOGICAL_W, LOGICAL_H);
+  }
   requestAnimationFrame(loop);
 }
 

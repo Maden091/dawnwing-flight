@@ -1,6 +1,7 @@
-// DAWNPOST — make.fun browser-game root entrypoint (Node 22+ erasable TypeScript).
+// DAWNPOST v4 — make.fun browser-game root entrypoint (Node 22+ erasable TypeScript).
 // Stages game/ and screenshots/ into MAKEFUN_OUTPUT_DIR (or /output), verifies all
-// offline HTML/JS references, and emits canonical dossier.json via vendor/makefun-game.ts.
+// offline HTML/JS/CSS references, validates screenshot count & size caps, and emits
+// canonical dossier.json via vendor/makefun-game.ts.
 
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -125,17 +126,23 @@ function main(): void {
     text: string;
     images: Array<{ name: string; media_type: string; sha256: string }>;
   };
-  if (parsed.schema !== DOSSIER_SCHEMA || parsed.images.length < 3) {
+  if (parsed.schema !== DOSSIER_SCHEMA || parsed.images.length !== DOSSIER_CAPS.screenshots.max) {
     throw new Error(`Unexpected dossier payload: schema=${parsed.schema}, images=${parsed.images.length}`);
+  }
+  for (const img of parsed.images) {
+    const sz = lstatSync(join(dstShots, img.name)).size;
+    if (sz <= 0 || sz > DOSSIER_CAPS.screenshots.max_bytes) {
+      throw new Error(`Screenshot ${img.name} exceeds cap (${sz} B > ${DOSSIER_CAPS.screenshots.max_bytes} B)`);
+    }
   }
 
   const shotSummary = parsed.images
     .map((img) => `${img.name} (${lstatSync(join(dstShots, img.name)).size} B, ${img.media_type})`)
     .join(', ');
 
-  console.log(`DAWNPOST staged to ${OUTPUT_DIR}`);
+  console.log(`DAWNPOST v4 staged to ${OUTPUT_DIR}`);
   console.log(`Game tree: ${tree.files.length} files, ${tree.totalBytes} bytes (${orderedModules.length} ordered scripts verified offline)`);
-  console.log(`Screenshots (${parsed.images.length}, cover=${parsed.images[parsed.cover]?.name}): ${shotSummary}`);
+  console.log(`Screenshots (${parsed.images.length}/${DOSSIER_CAPS.screenshots.max}, cover=${parsed.images[parsed.cover]?.name}): ${shotSummary}`);
   console.log(`Dossier written: ${dossierPath} (${dossierBytes.length} bytes, text=${Buffer.byteLength(parsed.text, 'utf8')} B)`);
 }
 

@@ -1,12 +1,20 @@
-// Flight dynamics, mission loop, autopilot for title screen, ring pass & particles,
+// Flight dynamics, dual-route choice system (1 Safe +6L / 2 Risky +9L),
+// BEST 62% cruise economy fuel curve, autopilot for title screen, ring pass & particles,
 // runway touchdown grading, and multi-leg postal progression.
 
 import { clamp, lerp, basisFromEuler } from './math3d.js';
 import { LEGS, buildWorld, sampleTerrainY, WATER_Y } from './world.js';
 
+export const BEST_THROTTLE = 0.62;
+
+export function getActiveRoute(state) {
+  return state.leg.routes[state.selectedRoute] || state.leg.routes[0];
+}
+
 export function createGameState(legIndex = 0, mode = 'title') {
   const leg = LEGS[legIndex % LEGS.length];
   const world = buildWorld(leg);
+  const defaultRoute = leg.routes[0];
 
   const state = {
     mode, // 'title' | 'playing' | 'paused' | 'debrief' | 'crashed'
@@ -14,6 +22,9 @@ export function createGameState(legIndex = 0, mode = 'title') {
     legIndex: legIndex % LEGS.length,
     leg,
     world,
+    selectedRoute: 0, // 0 = Kelda Strip (safe +6L), 1 = The Light (risky +9L)
+    routeConfirmed: false,
+    routeDecisionOpen: true,
     time: 0,
     timeRemaining: leg.timeLimit,
     plane: {
@@ -23,11 +34,12 @@ export function createGameState(legIndex = 0, mode = 'title') {
       yaw: leg.start.yaw,
       pitch: leg.start.pitch,
       roll: leg.start.roll,
-      speed: leg.start.speed, // m/s (1 m/s = 3.6 km/h -> 42 m/s ~ 151 km/h)
+      speed: leg.start.speed, // m/s (1 m/s = 3.6 km/h -> 42.2 m/s ~ 152 km/h)
       vy: 0,
-      throttle: 0.64,
+      throttle: BEST_THROTTLE,
+      rpm: 2150,
       fuel: leg.fuelStart,
-      fuelMax: leg.fuelStart,
+      fuelMax: 12.0,
       flaps: false,
       brakes: false,
       onGround: false,
@@ -36,13 +48,14 @@ export function createGameState(legIndex = 0, mode = 'title') {
       gearOk: true,
       wingOk: true,
       tailOk: true,
+      ecoCruise: true,
     },
     camera: {
-      eye: { x: leg.start.x - 10, y: leg.start.y + 8, z: leg.start.z - 28 },
+      eye: { x: leg.start.x - 10, y: leg.start.y + 7.5, z: leg.start.z - 22 },
       rollLag: 0,
       shake: 0,
     },
-    rings: leg.rings.map((r, i) => ({
+    rings: defaultRoute.rings.map((r, i) => ({
       ...r,
       index: i,
       passed: false,
@@ -67,23 +80,39 @@ export function createGameState(legIndex = 0, mode = 'title') {
       throttleDown: false,
       brakes: false,
       mouseActive: false,
-      mouseX: 0, // -1..1
-      mouseY: 0, // -1..1
+      mouseX: 0,
+      mouseY: 0,
     },
-    events: [], // transient audio/visual cues consumed by main loop
+    events: [],
   };
 
-  // Seed subtle ambient wind streaks
   for (let i = 0; i < 16; i++) {
     state.windStreaks.push({
-      ox: (Math.sin(i * 7.3) * 0.5) * 44,
-      oy: (Math.cos(i * 4.1) * 0.5) * 18,
+      ox: Math.sin(i * 7.3) * 22,
+      oy: Math.cos(i * 4.1) * 9,
       oz: 12 + (i / 16) * 58,
       len: 4 + (i % 4) * 2.2,
     });
   }
 
   return state;
+}
+
+export function selectRoute(state, routeIdx) {
+  const clampedIdx = clamp(routeIdx, 0, state.leg.routes.length - 1);
+  state.selectedRoute = clampedIdx;
+  state.routeConfirmed = true;
+  const route = state.leg.routes[clampedIdx];
+  state.rings = route.rings.map((r, i) => ({
+    ...r,
+    index: i,
+    passed: false,
+    pulse: i * 1.1,
+  }));
+  state.nextRingIndex = 0;
+  state.bannerText = `ROUTE ${route.id}: ${route.name} (+${route.fuelBonus}L ${route.riskLabel.toUpperCase()})`;
+  state.bannerTimer = 2.6;
+  state.events.push({ type: 'ring' });
 }
 
 export function resetLeg(state, legIndex = state.legIndex, mode = 'playing') {
@@ -124,12 +153,13 @@ export function runwayLocalCoords(plane, rw) {
   const cy = Math.cos(-rw.yaw);
   const sy = Math.sin(-rw.yaw);
   return {
-    lx: dx * cy - dz * sy, // cross-track offset (0 = centerline)
-    lz: dx * sy + dz * cy, // along-track offset (-length/2 .. +length/2)
+    lx: dx * cy - dz * sy,
+    lz: dx * sy + dz * cy,
   };
 }
 
 export function getActiveTarget(state) {
+  const route = getActiveRoute(state);
   const ring = state.rings.find((r) => !r.passed);
   if (ring) {
     return {
@@ -137,38 +167,37 @@ export function getActiveTarget(state) {
       x: ring.x,
       y: ring.y,
       z: ring.z,
-      label: state.leg.name,
+      label: route.name,
     };
   }
-  const rw = state.leg.runway;
+  const rw = route.runway;
   return {
     kind: 'runway',
     x: rw.x,
     y: rw.y + 14,
     z: rw.z - rw.length * 0.22,
-    label: state.leg.name,
+    label: route.name,
   };
 }
 
 function updateAutopilot(state, dt) {
   const p = state.plane;
   const t = state.time;
-  // Gentle figure-S scenic dawn cruise over the valley toward the mountains
-  const targetRoll = Math.sin(t * 0.34) * 0.24 - 0.06;
-  const targetPitch = Math.sin(t * 0.23 + 0.5) * 0.045;
+  const targetRoll = Math.sin(t * 0.36) * 0.22 + 0.14;
+  const targetPitch = Math.sin(t * 0.25 + 0.4) * 0.04;
   p.roll = lerp(p.roll, targetRoll, clamp(dt * 2.2, 0, 1));
   p.pitch = lerp(p.pitch, targetPitch, clamp(dt * 2.0, 0, 1));
-  p.yaw += p.roll * 0.14 * dt;
-  p.speed = lerp(p.speed, 41.5, dt);
-  p.throttle = 0.64;
+  p.yaw += p.roll * 0.12 * dt;
+  p.speed = lerp(p.speed, 42.2, dt);
+  p.throttle = BEST_THROTTLE;
+  p.rpm = 1200 + p.throttle * 1550;
 
   const basis = basisFromEuler(p.yaw, p.pitch, p.roll);
   p.x += basis.forward.x * p.speed * dt;
-  p.y = clamp(p.y + basis.forward.y * p.speed * dt, 135, 250);
+  p.y = clamp(p.y + basis.forward.y * p.speed * dt, 185, 290);
   p.z += basis.forward.z * p.speed * dt;
-  if (p.z > 620) {
-    // Seamlessly loop back down the valley during title screen
-    p.z = -980;
+  if (p.z > 420) {
+    p.z = state.leg.start.z;
     p.x = state.leg.start.x;
     p.y = state.leg.start.y;
     p.yaw = state.leg.start.yaw;
@@ -185,13 +214,12 @@ export function stepGame(state, rawDt) {
 
   state.time += dt;
 
-  // Drift clouds & gentle balloon bobbing always (keeps even title & debrief alive!)
+  // Drift clouds gently on all screens so the dawn world stays alive
   for (const c of state.world.clouds) {
     c.x += c.speed * dt;
     if (c.x > 2200) c.x = -2200;
   }
 
-  // Decay visual flashes & particles
   if (state.ringFlash > 0) state.ringFlash = Math.max(0, state.ringFlash - dt * 1.9);
   if (state.bannerTimer > 0) state.bannerTimer = Math.max(0, state.bannerTimer - dt);
   if (state.camera.shake > 0) state.camera.shake = Math.max(0, state.camera.shake - dt * 3.5);
@@ -207,7 +235,7 @@ export function stepGame(state, rawDt) {
   }
 
   const p = state.plane;
-  p.propAngle += (16 + p.throttle * 34) * dt;
+  p.propAngle += (18 + p.throttle * 36) * dt;
 
   if (state.mode === 'title') {
     updateAutopilot(state, dt);
@@ -216,8 +244,8 @@ export function stepGame(state, rawDt) {
   }
 
   if (state.mode === 'debrief' || state.mode === 'crashed') {
-    // Slow roll-out to gentle stop on runway
     p.throttle = lerp(p.throttle, 0.08, dt * 2.5);
+    p.rpm = lerp(p.rpm, 900, dt * 2.5);
     p.speed = Math.max(0, p.speed - 14 * dt);
     const basis = basisFromEuler(p.yaw, 0, 0);
     p.x += basis.forward.x * p.speed * dt;
@@ -237,16 +265,19 @@ export function stepGame(state, rawDt) {
 
   const inp = state.input;
 
-  // Throttle control
   if (inp.throttleUp) p.throttle = clamp(p.throttle + 0.55 * dt, 0, 1);
   if (inp.throttleDown) p.throttle = clamp(p.throttle - 0.55 * dt, 0, 1);
 
-  // Fuel consumption
-  const burnRate = 0.042 + p.throttle * 0.125;
+  // BEST 62% throttle economy efficiency curve
+  const ecoDist = Math.abs(p.throttle - BEST_THROTTLE);
+  p.ecoCruise = ecoDist <= 0.055;
+  const ecoMultiplier = p.ecoCruise ? 0.72 : 1.0 + Math.max(0, p.throttle - BEST_THROTTLE) * 0.9;
+  const burnRate = (0.036 + p.throttle * 0.11) * ecoMultiplier;
   p.fuel = Math.max(0, p.fuel - burnRate * dt);
   const effectiveThrottle = p.fuel > 0 ? p.throttle : 0;
+  p.rpm = lerp(p.rpm, 850 + effectiveThrottle * 1950 + (p.speed / 60) * 180, clamp(dt * 4, 0, 1));
 
-  // Pitch, roll, yaw controls (keyboard + optional mouse yoke)
+  // Pitch, roll, yaw controls
   let pitchCmd = (inp.pitchUp ? 1 : 0) - (inp.pitchDown ? 1 : 0);
   let rollCmd = (inp.rollRight ? 1 : 0) - (inp.rollLeft ? 1 : 0);
   let yawCmd = (inp.yawRight ? 1 : 0) - (inp.yawLeft ? 1 : 0);
@@ -256,7 +287,6 @@ export function stepGame(state, rawDt) {
     pitchCmd = clamp(pitchCmd - inp.mouseY * 0.85, -1, 1);
   }
 
-  // Responsive yet weighty bush-plane angular dynamics
   const pitchRate = 1.08;
   const rollRate = 1.55;
   if (Math.abs(pitchCmd) > 0.02) {
@@ -271,12 +301,10 @@ export function stepGame(state, rawDt) {
     p.roll = lerp(p.roll, 0, clamp(dt * 2.1, 0, 1));
   }
 
-  // Coordinated bank turn + rudder
   p.yaw += (Math.sin(p.roll) * 0.62 + yawCmd * 0.55) * dt;
 
-  // Thrust, drag, gravity pitch coupling
   const flapDrag = p.flaps ? 0.014 : 0;
-  const brakeDrag = (p.onGround && inp.brakes) ? 24 : 0;
+  const brakeDrag = p.onGround && inp.brakes ? 24 : 0;
   const thrust = effectiveThrottle * 24.5;
   const aeroDrag = 0.0046 * p.speed * p.speed + flapDrag * p.speed * p.speed * 0.12;
   const gravityAccel = -Math.sin(p.pitch) * 14.2;
@@ -286,7 +314,6 @@ export function stepGame(state, rawDt) {
   const maxSpd = p.flaps ? 48 : 66;
   p.speed = clamp(p.speed + accel * dt, minSpd, maxSpd);
 
-  // Stall check
   const stallSpeed = p.flaps ? 23 : 27;
   p.stallWarning = !p.onGround && p.speed < stallSpeed;
   const stallSink = p.stallWarning ? (stallSpeed - p.speed) * 1.1 : 0;
@@ -298,51 +325,57 @@ export function stepGame(state, rawDt) {
   p.y += (basis.forward.y * p.speed - stallSink - (p.flaps ? 1.4 : 0)) * dt;
   p.vy = (p.y - prevY) / dt;
 
-  // Keep inside valley boundaries gently
   p.x = clamp(p.x, -1650, 1650);
-  p.z = clamp(p.z, -1350, 2350);
+  p.z = clamp(p.z, -1250, 2350);
   p.y = Math.min(p.y, 760);
 
-  // Wingtip air trails at cruising speed
+  // Wingtip vapor trails
   if (p.speed > 34 && !p.onGround) {
     const lt = {
-      x: p.x - basis.right.x * 13.8,
-      y: p.y - basis.right.y * 13.8 + 2.2,
-      z: p.z - basis.right.z * 13.8,
+      x: p.x - basis.right.x * 16.5,
+      y: p.y - basis.right.y * 16.5 + 2.6,
+      z: p.z - basis.right.z * 16.5,
     };
     const rt = {
-      x: p.x + basis.right.x * 13.8,
-      y: p.y + basis.right.y * 13.8 + 2.2,
-      z: p.z + basis.right.z * 13.8,
+      x: p.x + basis.right.x * 16.5,
+      y: p.y + basis.right.y * 16.5 + 2.6,
+      z: p.z + basis.right.z * 16.5,
     };
     state.trails.left.push(lt);
     state.trails.right.push(rt);
-    if (state.trails.left.length > 18) state.trails.left.shift();
-    if (state.trails.right.length > 18) state.trails.right.shift();
+    if (state.trails.left.length > 20) state.trails.left.shift();
+    if (state.trails.right.length > 20) state.trails.right.shift();
   }
 
-  // Wind streaks cycling in camera space
   for (const ws of state.windStreaks) {
     ws.oz -= (p.speed * 0.72 + 12) * dt;
     if (ws.oz < 4) {
       ws.oz = 68;
-      ws.ox = (Math.sin(state.time * 5.1 + ws.len * 9) * 0.5) * 48;
-      ws.oy = (Math.cos(state.time * 3.7 + ws.len * 4) * 0.5) * 22;
+      ws.ox = Math.sin(state.time * 5.1 + ws.len * 9) * 24;
+      ws.oy = Math.cos(state.time * 3.7 + ws.len * 4) * 11;
     }
   }
 
-  // Golden target ring pass detection
+  // Auto-collapse decision overlay once well past the fork zone and confirmed
+  if (state.routeConfirmed && p.z > 220) {
+    state.routeDecisionOpen = false;
+  }
+
+  // Golden ring pass detection
+  const activeRoute = getActiveRoute(state);
   for (const ring of state.rings) {
     if (ring.passed) continue;
     const d = Math.hypot(p.x - ring.x, p.y - ring.y, p.z - ring.z);
     if (d < ring.radius + 11) {
       ring.passed = true;
+      state.routeConfirmed = true;
+      state.routeDecisionOpen = false;
       state.nextRingIndex = state.rings.filter((r) => r.passed).length;
       state.ringFlash = 1.0;
       state.camera.shake = 0.25;
       state.bannerText =
         state.nextRingIndex === state.rings.length
-          ? `ALL RINGS CLEARED — ALIGN FOR ${state.leg.name}`
+          ? `ALL RINGS CLEARED — ALIGN FOR ${activeRoute.name}`
           : `WAYPOINT RING ${state.nextRingIndex}/${state.rings.length} CLEARED`;
       state.bannerTimer = 2.4;
       spawnBurst(state, ring.x, ring.y, ring.z, [255, 224, 114], 32, 34);
@@ -350,34 +383,40 @@ export function stepGame(state, rawDt) {
     }
   }
 
-  // Ground / runway / water contact detection
-  const rw = state.leg.runway;
+  // Ground / runway / water contact detection (supports landing on EITHER route runway!)
   const groundY = Math.max(WATER_Y, sampleTerrainY(p.x, p.z, state.leg));
-  const gearClearance = 3.1;
-  const rLocal = runwayLocalCoords(p, rw);
-  const overRunway =
-    Math.abs(rLocal.lx) <= rw.width * 0.56 &&
-    Math.abs(rLocal.lz) <= rw.length * 0.52;
+  const gearClearance = 3.4;
+
+  let landedRoute = null;
+  let landedLocal = null;
+  for (let ri = 0; ri < state.leg.routes.length; ri++) {
+    const rt = state.leg.routes[ri];
+    const loc = runwayLocalCoords(p, rt.runway);
+    if (Math.abs(loc.lx) <= rt.runway.width * 0.58 && Math.abs(loc.lz) <= rt.runway.length * 0.54) {
+      landedRoute = rt;
+      landedLocal = loc;
+      state.selectedRoute = ri;
+      break;
+    }
+  }
 
   if (p.y <= groundY + gearClearance) {
     p.y = groundY + gearClearance;
     const sinkRate = Math.abs(Math.min(0, p.vy));
-    const bankOk = Math.abs(p.roll) < 0.34;
+    const bankOk = Math.abs(p.roll) < 0.36;
 
-    if (overRunway && sinkRate < 14.5 && bankOk) {
-      // Successful touchdown on runway strip!
+    if (landedRoute && sinkRate < 14.5 && bankOk) {
       p.onGround = true;
       p.stallWarning = false;
       p.roll = 0;
       p.pitch = 0.02;
       state.camera.shake = 0.35;
-      spawnBurst(state, p.x, groundY + 1.5, p.z, [242, 236, 224], 20, 14);
+      spawnBurst(state, p.x, groundY + 1.5, p.z, [242, 236, 224], 22, 14);
       state.events.push({ type: 'touchdown' });
 
-      // Compute landing rating debrief
       const ringsHit = state.rings.filter((r) => r.passed).length;
       const ringsTotal = state.rings.length;
-      const centerOffset = Math.abs(rLocal.lx);
+      const centerOffset = Math.abs(landedLocal.lx);
       const touchdownGrade =
         sinkRate < 4.2 ? 'BUTTER SMOOTH' : sinkRate < 7.8 ? 'CRISP LANDING' : 'FIRM TOUCHDOWN';
 
@@ -385,18 +424,20 @@ export function stepGame(state, rawDt) {
       if (ringsHit >= Math.max(1, ringsTotal - 1) && sinkRate < 9.5 && centerOffset < 18) stars = 2;
       if (ringsHit === ringsTotal && sinkRate < 6.2 && centerOffset < 12) stars = 3;
 
-      const score =
-        Math.round(
-          ringsHit * 450 +
+      const fuelBonus = landedRoute.fuelBonus;
+      const score = Math.round(
+        ringsHit * 450 +
+          fuelBonus * 65 +
           Math.max(0, 420 - sinkRate * 38) +
           Math.max(0, 260 - centerOffset * 10) +
           state.timeRemaining * 4 +
           p.fuel * 28
-        );
+      );
 
       state.debrief = {
-        legName: state.leg.name,
+        legName: landedRoute.name,
         legSubtitle: state.leg.subtitle,
+        routeTag: `${landedRoute.distanceLabel} · +${fuelBonus}L (${landedRoute.riskLabel})`,
         stars,
         grade: touchdownGrade,
         sinkRate: Number(sinkRate.toFixed(1)),
@@ -405,6 +446,7 @@ export function stepGame(state, rawDt) {
         ringsHit,
         ringsTotal,
         fuelLeft: Number(p.fuel.toFixed(1)),
+        fuelBonus,
         timeLeft: Math.round(state.timeRemaining),
         score,
       };
@@ -422,9 +464,9 @@ export function stepGame(state, rawDt) {
       p.wingOk = sinkRate < 18;
       state.mode = 'crashed';
       state.camera.shake = 0.8;
-      state.bannerText = overRunway
+      state.bannerText = landedRoute
         ? 'HARD IMPACT — FLARE GENTLY BEFORE TOUCHDOWN'
-        : 'OFF-STRIP IMPACT — LAND ON THE PAVED RUNWAY';
+        : 'OFF-STRIP IMPACT — LAND ON A PAVED RUNWAY';
       state.bannerTimer = 5;
       spawnBurst(state, p.x, groundY + 2, p.z, [242, 168, 92], 26, 20);
       state.events.push({ type: 'crash' });
@@ -438,19 +480,19 @@ function updateCamera(state, dt) {
   const p = state.plane;
   const basis = basisFromEuler(p.yaw, p.pitch, p.roll);
 
-  // Smooth chase camera slightly behind, above, and subtly left-rear (3/4 heroic view of DP-27)
-  const distBack = state.mode === 'debrief' ? 30 : 27;
-  const heightUp = state.mode === 'debrief' ? 9.5 : 8.2;
-  const sideShift = state.mode === 'debrief' ? -7.5 : -5.4;
+  // Balanced heroic 3/4 chase framing: full DP-27 plane (wings, tail, fuselage, gear) sits cleanly centered above HUD
+  const distBack = state.mode === 'debrief' ? 35 : 31.5;
+  const heightUp = state.mode === 'debrief' ? 10.2 : 9.4;
+  const sideShift = state.mode === 'debrief' ? -5.8 : -5.4;
   const desiredEye = {
-    x: p.x - basis.forward.x * distBack + basis.right.x * sideShift + basis.up.x * heightUp * 0.42,
-    y: p.y + heightUp - basis.forward.y * distBack * 0.5,
-    z: p.z - basis.forward.z * distBack + basis.right.z * sideShift + basis.up.z * heightUp * 0.42,
+    x: p.x - basis.forward.x * distBack + basis.right.x * sideShift + basis.up.x * heightUp * 0.34,
+    y: p.y + heightUp - basis.forward.y * distBack * 0.42,
+    z: p.z - basis.forward.z * distBack + basis.right.z * sideShift + basis.up.z * heightUp * 0.34,
   };
 
   const smooth = clamp(dt * 8.5, 0, 1);
   state.camera.eye.x = lerp(state.camera.eye.x, desiredEye.x, smooth);
   state.camera.eye.y = lerp(state.camera.eye.y, desiredEye.y, smooth);
   state.camera.eye.z = lerp(state.camera.eye.z, desiredEye.z, smooth);
-  state.camera.rollLag = lerp(state.camera.rollLag, p.roll * 0.24, clamp(dt * 5.0, 0, 1));
+  state.camera.rollLag = lerp(state.camera.rollLag, p.roll * 0.2, clamp(dt * 5.0, 0, 1));
 }
